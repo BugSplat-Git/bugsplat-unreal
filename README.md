@@ -55,7 +55,10 @@ BugSplat leverages Unreal's `CrashReportClient` to provide crash reporting for W
 
 To configure `CrashReportClient` to post to BugSplat, the `DataRouterUrl` value needs to be added to `DefaultEngine.ini`. The `bugsplat-unreal` plugin automatically updates the value for `DataRouterUrl` when the `Update Engine DefaultEngine.ini` option is enabled. Please note the `DataRouterUrl` value is global and is shared across all packaged builds created by the affected engine. To override the `DataRouterUrl` value a package build uses, you may optionally use the `Update Packaged Game INI` button under the `Tools` section.
 
-In order to get function names and line numbers in crash reports, you'll need to upload your game's `.exe`, `.dll`, and `.pdb` files. To upload debug symbols for reach build, ensure that the `Enable Automatic Symbol Uploads` option is selected. When selected, a script to execute [symbol-upload](https://github.com/BugSplat-Git/symbol-upload) will be added to the `PostBuildSteps` field in `BugSplat.uplugin`. The symbol upload script will run automatically when your game is built.
+In order to get function names and line numbers in crash reports, you'll need to upload your game's `.exe`, `.dll`, and `.pdb` files. To upload debug symbols for reach build, ensure that the `Enable Automatic Symbol Uploads` option is selected. When selected, the plugin writes a script that runs `bugsplat symbols upload` from the [BugSplat CLI](https://github.com/BugSplat-Git/bugsplat-cli), and the `PostBuildSteps` in `BugSplat.uplugin` run it automatically when your game is built. Before each build, the `PreBuildSteps` download the BugSplat CLI version the plugin pins to `Source/ThirdParty/SymUploader` if it isn't there yet, and check the download's SHA-256.
+
+> [!NOTE]
+> Earlier versions of the plugin used the [symbol-upload](https://github.com/BugSplat-Git/symbol-upload) tool. After upgrading, change any BugSplat setting in Project Settings (for example, toggle `Enable Automatic Symbol Uploads` off and on) so the plugin rewrites its upload script for the BugSplat CLI. Until then, symbol uploads are skipped with a warning.
 
 #### macOS
 

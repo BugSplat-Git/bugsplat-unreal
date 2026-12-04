@@ -11,7 +11,7 @@ export configPath=$projectPath/Config
 export scriptsPath=$pluginPath/Source/Scripts
 
 export uploaderFolderPath=$pluginPath/Source/ThirdParty/SymUploader
-export uploaderPath=$uploaderFolderPath/symbol-upload-linux
+export uploaderPath=$uploaderFolderPath/bugsplat
 
 echo "BugSplat [INFO]: Input target platform: $targetPlatform" 
 echo "BugSplat [INFO]: Input target name: $targetName" 
@@ -30,7 +30,11 @@ if [ "$targetPlatform" != "Linux" ]; then
     exit
 fi
 
-if [ -f "$scriptsPath/upload-symbols-linux.sh" ]; then
+# Scripts written by plugin versions before the BugSplat CLI call symbol-upload-linux,
+# which the pre-build step no longer downloads.
+if [ -f "$scriptsPath/upload-symbols-linux.sh" ] && grep -q "symbol-upload-" "$scriptsPath/upload-symbols-linux.sh"; then
+    echo "BugSplat [WARN]: $scriptsPath/upload-symbols-linux.sh was written for the old symbol-upload tool. Change any BugSplat setting in Project Settings so the plugin rewrites it for the BugSplat CLI - skipping symbol upload..."
+elif [ -f "$scriptsPath/upload-symbols-linux.sh" ]; then
     echo "BugSplat [INFO]: Running upload-symbols-linux.sh"
     sh "$scriptsPath/upload-symbols-linux.sh" "$targetPlatform" "$targetName"
 else

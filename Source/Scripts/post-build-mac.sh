@@ -11,7 +11,7 @@ export configPath=$projectPath/Config
 export scriptsPath=$pluginPath/Source/Scripts
 
 export uploaderFolderPath=$pluginPath/Source/ThirdParty/SymUploader
-export uploaderPath=$uploaderFolderPath/symbol-upload-macos
+export uploaderPath=$uploaderFolderPath/bugsplat
 
 echo "BugSplat [INFO]: Input target platform: $targetPlatform" 
 echo "BugSplat [INFO]: Input target name: $targetName" 
@@ -30,7 +30,12 @@ if [ "$targetPlatform" != "IOS" ] && [ "$targetPlatform" != "Mac" ]; then
     exit
 fi
 
-if [ "$targetPlatform" == "Mac" ] && [ -f "$scriptsPath/upload-symbols-mac.sh" ]; then
+# Scripts written by plugin versions before the BugSplat CLI call symbol-upload-macos,
+# which the pre-build step no longer downloads.
+if [ "$targetPlatform" == "Mac" ] && [ -f "$scriptsPath/upload-symbols-mac.sh" ] && grep -q "symbol-upload-" "$scriptsPath/upload-symbols-mac.sh"; then
+    echo "BugSplat [WARN]: $scriptsPath/upload-symbols-mac.sh was written for the old symbol-upload tool. Change any BugSplat setting in Project Settings so the plugin rewrites it for the BugSplat CLI - skipping symbol upload..."
+    exit
+elif [ "$targetPlatform" == "Mac" ] && [ -f "$scriptsPath/upload-symbols-mac.sh" ]; then
     echo "BugSplat [INFO]: Running upload-symbols-mac.sh"
     sh "$scriptsPath/upload-symbols-mac.sh" "$targetPlatform" "$targetName"
     exit
@@ -114,6 +119,6 @@ fi
 echo "BugSplat [INFO]: Uploading symbols directly..."
 
 # Directly invoke the uploader with the required parameters
-$uploaderPath -b $bugSplatDatabase -a $appExecutable -v "$appVersion" -d "$binariesPath" -f "$dsymFileSpec" -i $bugSplatClientId -s "$bugSplatClientSecret"
+"$uploaderPath" symbols upload -b "$bugSplatDatabase" -a "$appExecutable" -v "$appVersion" -d "$binariesPath" -f "$dsymFileSpec" --client-id "$bugSplatClientId" --client-secret "$bugSplatClientSecret"
 
 echo "BugSplat [INFO]: Symbol upload completed"
