@@ -5,24 +5,80 @@ export targetName=$1
 export pluginPath=$2
 
 export uploaderFolderPath=$pluginPath/Source/ThirdParty/SymUploader
-export uploaderPath=$uploaderFolderPath/symbol-upload-linux
+export uploaderPath=$uploaderFolderPath/bugsplat
 
-echo "BugSplat [INFO]: Input target name: $targetName" 
+echo "BugSplat [INFO]: Input target name: $targetName"
 echo "BugSplat [INFO]: Symbol uploader path: $uploaderPath"
 
-if echo "$targetName" | grep -q "Editor"; then
-    echo "BugSplat [INFO]: Editor build detected, skipping pre-build step..."
-    exit
-fi
+case "$targetName" in
+    *Editor*)
+        echo "BugSplat [INFO]: Editor build detected, skipping pre-build step..."
+        exit
+        ;;
+esac
+
+# The BugSplat CLI (https://github.com/BugSplat-Git/bugsplat-cli) uploads symbols.
+# To update it, change the version and the SHA-256 of each Linux release archive.
+bugsplatCliVersion="0.2.0"
+case "$(uname -m)" in
+    x86_64|amd64)
+        bugsplatCliTarget="x86_64-unknown-linux-musl"
+        bugsplatCliSha256="REPLACE_WITH_V0.2.0_SHA256_X86_64_UNKNOWN_LINUX_MUSL_TAR_GZ"
+        ;;
+    aarch64|arm64)
+        bugsplatCliTarget="aarch64-unknown-linux-musl"
+        bugsplatCliSha256="REPLACE_WITH_V0.2.0_SHA256_AARCH64_UNKNOWN_LINUX_MUSL_TAR_GZ"
+        ;;
+    *)
+        echo "BugSplat [ERROR]: Unsupported Linux architecture $(uname -m) for the BugSplat CLI"
+        exit 1
+        ;;
+esac
+bugsplatCliAsset="bugsplat-cli-$bugsplatCliTarget.tar.gz"
+bugsplatCliUrl="https://github.com/BugSplat-Git/bugsplat-cli/releases/download/v$bugsplatCliVersion/$bugsplatCliAsset"
 
 if ! command -v curl > /dev/null 2>&1; then
-    echo "BugSplat [ERROR]: 'curl' is not installed. This script requires curl to download the symbol uploader. Please install curl and try again."
+    echo "BugSplat [ERROR]: 'curl' is not installed. This script requires curl to download the BugSplat CLI. Please install curl and try again."
     exit 1
 fi
 
-if [ ! -f "$uploaderPath" ]; then
-    echo "BugSplat [INFO]: File $uploaderPath does not exist - downloading..."
-    mkdir -p $uploaderFolderPath
-    curl -sL "https://app.bugsplat.com/download/symbol-upload-linux" -o $uploaderPath
-    chmod +x $uploaderPath
+# Prints, for example, "bugsplat 0.2.0 (x86_64-unknown-linux-musl)"
+if [ -x "$uploaderPath" ] && [ "$("$uploaderPath" --version 2>/dev/null | awk '{print $2}')" = "$bugsplatCliVersion" ]; then
+    echo "BugSplat [INFO]: BugSplat CLI $bugsplatCliVersion found at $uploaderPath"
+    exit 0
 fi
+
+echo "BugSplat [INFO]: BugSplat CLI $bugsplatCliVersion not found at $uploaderPath - downloading $bugsplatCliUrl..."
+
+downloadFolderPath="$uploaderFolderPath/download"
+archivePath="$downloadFolderPath/$bugsplatCliAsset"
+
+fail() {
+    echo "BugSplat [ERROR]: Could not install the BugSplat CLI: $1"
+    rm -rf "$downloadFolderPath"
+    exit 1
+}
+
+rm -rf "$downloadFolderPath"
+mkdir -p "$downloadFolderPath" || fail "could not create $downloadFolderPath"
+
+curl -fsSL "$bugsplatCliUrl" -o "$archivePath" || fail "download of $bugsplatCliUrl failed"
+
+if command -v sha256sum > /dev/null 2>&1; then
+    actualSha256=$(sha256sum "$archivePath" | awk '{print $1}')
+else
+    actualSha256=$(shasum -a 256 "$archivePath" | awk '{print $1}')
+fi
+if [ "$actualSha256" != "$bugsplatCliSha256" ]; then
+    fail "SHA-256 of $bugsplatCliAsset is $actualSha256, expected $bugsplatCliSha256"
+fi
+
+tar -xzf "$archivePath" -C "$downloadFolderPath" || fail "could not extract $bugsplatCliAsset"
+extractedCliPath="$downloadFolderPath/bugsplat-cli-$bugsplatCliTarget/bugsplat"
+[ -f "$extractedCliPath" ] || fail "bugsplat not found in $bugsplatCliAsset"
+
+cp -f "$extractedCliPath" "$uploaderPath" || fail "could not copy bugsplat to $uploaderPath"
+chmod +x "$uploaderPath"
+rm -rf "$downloadFolderPath"
+
+echo "BugSplat [INFO]: Installed BugSplat CLI $bugsplatCliVersion at $uploaderPath"

@@ -18,7 +18,7 @@ usage(){
   -i  required  BugSplat client ID
   -s  required  BugSplat client secret
   -p  required  Path to dSYM file or directory
-  -u  required  Path to symbol uploader executable
+  -u  required  Path to the BugSplat CLI (bugsplat) executable
 " | column -t -s ";"
 }
 
@@ -86,7 +86,10 @@ echo "Application: $PRODUCT_NAME"
 echo "Version: $APP_VERSION"
 echo "dSYM Path: $DSYM_PATH"
 
-# Directly invoke the uploader with the provided parameters
-$UPLOADER -b $BUGSPLAT_DATABASE -a $PRODUCT_NAME -v "$APP_VERSION" -f "$DSYM_PATH" -i $BUGSPLAT_CLIENT_ID -s "$BUGSPLAT_CLIENT_SECRET"
+# Invoke the BugSplat CLI with the provided parameters. -f is a glob relative to -d,
+# so split the dSYM path into its folder and its name.
+"$UPLOADER" symbols upload -b "$BUGSPLAT_DATABASE" -a "$PRODUCT_NAME" -v "$APP_VERSION" \
+  -d "$(dirname "$DSYM_PATH")" -f "$(basename "$DSYM_PATH")" \
+  --client-id "$BUGSPLAT_CLIENT_ID" --client-secret "$BUGSPLAT_CLIENT_SECRET"
 
 echo "Symbol upload complete"

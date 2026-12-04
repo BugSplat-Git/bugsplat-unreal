@@ -66,13 +66,13 @@
 
                     def getUploaderExecName() {
                         if (Os.isFamily(Os.FAMILY_WINDOWS)) {
-                            return 'symbol-upload-windows.exe'
+                            return 'bugsplat.exe'
                         }
                         if (Os.isFamily(Os.FAMILY_MAC)) {
-                            return 'symbol-upload-macos'
+                            return 'bugsplat'
                         }
                         if (Os.isFamily(Os.FAMILY_UNIX)) {
-                            return 'symbol-upload-linux'
+                            return 'bugsplat'
                         }
                         return ''
                     }
@@ -99,9 +99,10 @@
                     task uploadSymbols(type: Exec) {
                         standardOutput = new ByteArrayOutputStream()
 
-                        commandLine uploaderExec, '-b', bugsplatDatabase, '-a', bugsplatApp, '-v', bugsplatVersion, 
-                            '-f', '**/' + architecture + '/**/*.so', '-d', baseArtifactsDir, 
-                            '-i', bugsplatClientId, '-s', bugsplatClientSecret, '-m'
+                        commandLine uploaderExec, 'symbols', 'upload',
+                            '-b', bugsplatDatabase, '-a', bugsplatApp, '-v', bugsplatVersion,
+                            '-f', '**/' + architecture + '/**/*.so', '-d', baseArtifactsDir,
+                            '--client-id', bugsplatClientId, '--client-secret', bugsplatClientSecret, '-m'
 
                         doLast {
                             checkExecResult('Error', standardOutput)
