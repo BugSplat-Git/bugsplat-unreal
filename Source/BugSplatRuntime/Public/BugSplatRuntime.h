@@ -25,6 +25,11 @@ public:
 private:
 	void SetupCrashReportingIos();
 	void SetupCrashReportingAndroid();
+	void AddSessionReplayToCrashContext();
+
+	FDelegateHandle PostEngineInitHandle;
+	FDelegateHandle SessionReplayCrashContextHandle;
+	TArray<FString> SessionReplayFilePaths;
 
 	UBugSplatEditorSettings* BugSplatEditorSettings;
 };

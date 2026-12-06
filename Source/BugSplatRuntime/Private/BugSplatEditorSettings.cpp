@@ -14,6 +14,11 @@ UBugSplatEditorSettings::UBugSplatEditorSettings(const FObjectInitializer& Objec
 	bUploadDebugSymbols = false;
 	bEnableCrashReportingIos = true;
 	bEnableCrashReportingAndroid = true;
+	bEnableSessionReplay = false;
+	SessionReplayIntervalMs = 1000;
+	SessionReplayFrameCount = 20;
+	SessionReplayMaxSize = 640;
+	SessionReplayJpegQuality = 60;
 }
 
 bool UBugSplatEditorSettings::HasValidCrashReporterSettings() const

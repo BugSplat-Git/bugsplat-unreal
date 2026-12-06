@@ -49,7 +49,8 @@ public class BugSplatRuntime : ModuleRules
 				"SlateCore",
 				"Projects",
 				"Json",
-				"HTTP"
+				"HTTP",
+				"BugSplatSessionReplay"
 				// ... add private dependencies that you statically link with here ...
 			}
 			);

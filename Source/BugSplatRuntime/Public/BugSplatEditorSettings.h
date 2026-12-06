@@ -48,4 +48,24 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Settings",
 		Meta = (DisplayName = "Enable iOS Crash Reporting", ToolTip = "Flag indicating whether to capture crashes on iOS"))
 	bool bEnableCrashReportingIos;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Session Replay",
+		Meta = (DisplayName = "Enable Session Replay", ToolTip = "Keep a rolling buffer of low frame rate screenshots on disk and attach them to crash reports. Nothing is uploaded unless a crash report is sent. Not attached on iOS; see the README for engine versions per platform."))
+	bool bEnableSessionReplay;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Session Replay",
+		Meta = (DisplayName = "Frame Interval (ms)", ToolTip = "Milliseconds between session replay frames", ClampMin = "100", UIMin = "100", EditCondition = "bEnableSessionReplay"))
+	int32 SessionReplayIntervalMs;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Session Replay",
+		Meta = (DisplayName = "Frames Kept", ToolTip = "Number of session replay frames kept on disk and attached to crash reports", ClampMin = "1", ClampMax = "100", UIMin = "1", UIMax = "100", EditCondition = "bEnableSessionReplay"))
+	int32 SessionReplayFrameCount;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Session Replay",
+		Meta = (DisplayName = "Max Frame Size (px)", ToolTip = "Frames are scaled down so their long edge is at most this many pixels", ClampMin = "64", ClampMax = "4096", UIMin = "64", UIMax = "4096", EditCondition = "bEnableSessionReplay"))
+	int32 SessionReplayMaxSize;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Session Replay",
+		Meta = (DisplayName = "JPEG Quality", ToolTip = "JPEG quality of session replay frames", ClampMin = "1", ClampMax = "100", UIMin = "1", UIMax = "100", EditCondition = "bEnableSessionReplay"))
+	int32 SessionReplayJpegQuality;
 };

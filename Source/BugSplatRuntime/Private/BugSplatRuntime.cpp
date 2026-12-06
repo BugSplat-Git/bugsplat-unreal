@@ -2,6 +2,7 @@
 
 #include "BugSplatRuntime.h"
 #include "BugSplatEditorSettings.h"
+#include "BugSplatSessionReplayModule.h"
 
 #include "Developer/Settings/Public/ISettingsModule.h"
 #include "UObject/Package.h"
@@ -20,6 +21,7 @@
 #include "HAL/PlatformMemory.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/CommandLine.h"
+#include "Misc/CoreDelegates.h"
 
 #if PLATFORM_IOS
 #import <Foundation/Foundation.h>
@@ -39,6 +41,15 @@
 DECLARE_LOG_CATEGORY_EXTERN(LogBugsplat, Verbose, All);
 
 DEFINE_LOG_CATEGORY(LogBugsplat);
+
+static FSimpleMulticastDelegate& BugSplatOnPostEngineInit()
+{
+#if ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8)
+	return FCoreDelegates::GetOnPostEngineInit();
+#else
+	return FCoreDelegates::OnPostEngineInit;
+#endif
+}
 
 // Common function to gather crash attributes
 TMap<FString, FString> FBugSplatRuntimeModule::GetCrashAttributes() const
@@ -280,6 +291,10 @@ void FBugSplatRuntimeModule::StartupModule()
 			BugSplatEditorSettings);
 	}
 
+#if !PLATFORM_IOS && !PLATFORM_ANDROID
+	PostEngineInitHandle = BugSplatOnPostEngineInit().AddRaw(this, &FBugSplatRuntimeModule::AddSessionReplayToCrashContext);
+#endif
+
 #if PLATFORM_IOS
 	if (BugSplatEditorSettings->bEnableCrashReportingIos)
 		SetupCrashReportingIos();
@@ -295,6 +310,11 @@ void FBugSplatRuntimeModule::StartupModule()
 
 void FBugSplatRuntimeModule::ShutdownModule()
 {
+	BugSplatOnPostEngineInit().Remove(PostEngineInitHandle);
+#if WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))
+	FGenericCrashContext::OnAdditionalCrashContextDelegate().Remove(SessionReplayCrashContextHandle);
+#endif
+
 	if (ISettingsModule* SettingsModule = FModuleManager::GetModulePtr<ISettingsModule>("Settings"))
 	{
 		SettingsModule->UnregisterSettings("Project", "Plugins", "BugSplat");
@@ -319,6 +339,33 @@ FBugSplatRuntimeModule& FBugSplatRuntimeModule::Get()
 UBugSplatEditorSettings* FBugSplatRuntimeModule::GetSettings() const
 {
 	return BugSplatEditorSettings;
+}
+
+void FBugSplatRuntimeModule::AddSessionReplayToCrashContext()
+{
+	SessionReplayFilePaths = FBugSplatSessionReplayModule::Get().GetReplayFilePaths();
+	if (SessionReplayFilePaths.Num() == 0)
+	{
+		return;
+	}
+
+	// Files are moved into the report folder at crash time, so each report keeps its own run's frames.
+#if WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))
+	SessionReplayCrashContextHandle = FGenericCrashContext::OnAdditionalCrashContextDelegate().AddLambda([this](FCrashContextExtendedWriter& Writer)
+	{
+		for (const FString& Path : SessionReplayFilePaths)
+		{
+			Writer.MoveFile(*Path);
+		}
+	});
+#elif PLATFORM_WINDOWS && ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 6
+	for (const FString& Path : SessionReplayFilePaths)
+	{
+		FGenericCrashContext::AddFile(Path);
+	}
+#else
+	UE_LOG(LogBugsplat, Warning, TEXT("Session replay frames are recorded but this engine version can't add them to crash reports on this platform"));
+#endif
 }
 
 void FBugSplatRuntimeModule::SetupCrashReportingIos()
@@ -397,10 +444,15 @@ void FBugSplatRuntimeModule::SetupCrashReportingAndroid()
 
 	FString LogFile = FPaths::ConvertRelativePathToFull(FAndroidOutputDevices::GetAbsoluteLogFilename());
 
-	// Create string array with single log file
-	jobjectArray AttachmentArray = Env->NewObjectArray(1,
-		Env->FindClass("java/lang/String"),
-		*FJavaClassObject::GetJString(LogFile));
+	TArray<FString> Attachments;
+	Attachments.Add(LogFile);
+	Attachments.Append(FBugSplatSessionReplayModule::Get().GetReplayFilePaths());
+
+	jobjectArray AttachmentArray = Env->NewObjectArray(Attachments.Num(), Env->FindClass("java/lang/String"), nullptr);
+	for (int32 Index = 0; Index < Attachments.Num(); ++Index)
+	{
+		Env->SetObjectArrayElement(AttachmentArray, Index, *FJavaClassObject::GetJString(Attachments[Index]));
+	}
 
 	// Update method signature to include Map parameter
 	jmethodID InitBugSplatMethod = FJavaWrapper::FindStaticMethod(Env, BugSplatClass, "init",

@@ -1,0 +1,560 @@
+// Copyright BugSplat. All Rights Reserved.
+
+#include "BugSplatSessionReplayRecorder.h"
+
+#include "Async/Async.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Framework/Application/SlateApplication.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformFileManager.h"
+#include "HAL/PlatformProcess.h"
+#include "IImageWrapper.h"
+#include "IImageWrapperModule.h"
+#include "Misc/App.h"
+#include "Misc/Paths.h"
+#include "Misc/ScopeLock.h"
+#include "Modules/ModuleManager.h"
+#include "RHICommandList.h"
+#include "RHIGPUReadback.h"
+#include "RenderingThread.h"
+#include "Rendering/SlateRenderer.h"
+#include "Widgets/SWindow.h"
+#if BUGSPLAT_UE_AT_LEAST(5, 8)
+#include "Slate/SlateViewportProvider.h"
+#endif
+
+DEFINE_LOG_CATEGORY(LogBugSplatSessionReplay);
+
+namespace BugSplatSessionReplay
+{
+	static bool IsSupportedFormat(EPixelFormat Format)
+	{
+		return Format == PF_B8G8R8A8 || Format == PF_R8G8B8A8 || Format == PF_A2B10G10R10;
+	}
+
+	template <EPixelFormat Format>
+	static FORCEINLINE void ReadPixel(const uint8* Pixel, uint32& R, uint32& G, uint32& B)
+	{
+		if constexpr (Format == PF_B8G8R8A8)
+		{
+			B += Pixel[0]; G += Pixel[1]; R += Pixel[2];
+		}
+		else if constexpr (Format == PF_R8G8B8A8)
+		{
+			R += Pixel[0]; G += Pixel[1]; B += Pixel[2];
+		}
+		else
+		{
+			const uint32 Value = *reinterpret_cast<const uint32*>(Pixel);
+			R += (Value & 0x3FF) >> 2;
+			G += ((Value >> 10) & 0x3FF) >> 2;
+			B += ((Value >> 20) & 0x3FF) >> 2;
+		}
+	}
+
+	template <EPixelFormat Format>
+	static void Downscale(const uint8* Data, int32 RowPitchInPixels, FIntPoint SourceSize, FIntPoint TargetSize, TArray<FColor>& OutPixels)
+	{
+		OutPixels.SetNumUninitialized(TargetSize.X * TargetSize.Y);
+		const int64 RowPitchInBytes = int64(RowPitchInPixels) * 4;
+
+		for (int32 Y = 0; Y < TargetSize.Y; ++Y)
+		{
+			const int32 Y0 = int32(int64(Y) * SourceSize.Y / TargetSize.Y);
+			const int32 Y1 = FMath::Max(Y0 + 1, int32(int64(Y + 1) * SourceSize.Y / TargetSize.Y));
+
+			for (int32 X = 0; X < TargetSize.X; ++X)
+			{
+				const int32 X0 = int32(int64(X) * SourceSize.X / TargetSize.X);
+				const int32 X1 = FMath::Max(X0 + 1, int32(int64(X + 1) * SourceSize.X / TargetSize.X));
+
+				uint32 R = 0, G = 0, B = 0;
+				for (int32 SourceY = Y0; SourceY < Y1; ++SourceY)
+				{
+					const uint8* Row = Data + SourceY * RowPitchInBytes;
+					for (int32 SourceX = X0; SourceX < X1; ++SourceX)
+					{
+						ReadPixel<Format>(Row + SourceX * 4, R, G, B);
+					}
+				}
+
+				const uint32 Count = uint32((Y1 - Y0) * (X1 - X0));
+				OutPixels[Y * TargetSize.X + X] = FColor(uint8(R / Count), uint8(G / Count), uint8(B / Count), 255);
+			}
+		}
+	}
+}
+
+FBugSplatSessionReplayRecorder::FBugSplatSessionReplayRecorder(const FBugSplatSessionReplayConfig& InConfig, const FString& InDirectory)
+	: Config(InConfig)
+	, Directory(InDirectory)
+{
+	Slots.SetNum(Config.FrameCount);
+}
+
+FBugSplatSessionReplayRecorder::~FBugSplatSessionReplayRecorder()
+{
+	Stop();
+}
+
+FString FBugSplatSessionReplayRecorder::GetFrameFileName(int32 Index)
+{
+	return FString::Printf(TEXT("bugsplat-replay-%02d.jpg"), Index);
+}
+
+FString FBugSplatSessionReplayRecorder::GetManifestFileName()
+{
+	return TEXT("bugsplat-replay.json");
+}
+
+FString FBugSplatSessionReplayRecorder::GetFramePath(int32 Index) const
+{
+	return FPaths::Combine(Directory, GetFrameFileName(Index));
+}
+
+FString FBugSplatSessionReplayRecorder::GetManifestPath() const
+{
+	return FPaths::Combine(Directory, GetManifestFileName());
+}
+
+FString FBugSplatSessionReplayRecorder::ToAbsolutePath(const FString& Path) const
+{
+	return IFileManager::Get().ConvertToAbsolutePathForExternalAppForWrite(*Path);
+}
+
+FString FBugSplatSessionReplayRecorder::GetDirectory() const
+{
+	return ToAbsolutePath(Directory);
+}
+
+bool FBugSplatSessionReplayRecorder::Prepare()
+{
+	IFileManager& FileManager = IFileManager::Get();
+	if (!FileManager.MakeDirectory(*Directory, true))
+	{
+		return false;
+	}
+
+	TArray<FString> StaleFiles;
+	FileManager.FindFiles(StaleFiles, *FPaths::Combine(Directory, TEXT("bugsplat-replay*")), true, false);
+	for (const FString& StaleFile : StaleFiles)
+	{
+		FileManager.Delete(*FPaths::Combine(Directory, StaleFile), false, true, true);
+	}
+
+	// Some crash handlers only accept attachment paths that exist when they are registered.
+	for (int32 Index = 0; Index < Config.FrameCount; ++Index)
+	{
+		if (!WriteFileAtomic(GetFramePath(Index), nullptr, 0))
+		{
+			return false;
+		}
+	}
+
+	WriteManifest();
+	return FileManager.FileExists(*GetManifestPath());
+}
+
+bool FBugSplatSessionReplayRecorder::Start()
+{
+	if (bRecording)
+	{
+		return true;
+	}
+
+	if (GIsEditor || !FApp::CanEverRender() || !FSlateApplication::IsInitialized() || !FSlateApplication::Get().GetRenderer())
+	{
+		UE_LOG(LogBugSplatSessionReplay, Log, TEXT("Session replay is not recording: no game window is rendered in this process"));
+		return false;
+	}
+
+	ImageWrapperModule = FModuleManager::LoadModulePtr<IImageWrapperModule>(FName("ImageWrapper"));
+	if (!ImageWrapperModule || !ImageWrapperModule->CreateImageWrapper(EImageFormat::JPEG).IsValid())
+	{
+		UE_LOG(LogBugSplatSessionReplay, Log, TEXT("Session replay is not recording: JPEG encoding is not available"));
+		return false;
+	}
+
+	bStopping = false;
+	BackBufferHandle = FSlateApplication::Get().GetRenderer()->OnBackBufferReadyToPresent().AddRaw(this, &FBugSplatSessionReplayRecorder::OnBackBufferReadyToPresent);
+	TickerHandle = FTSTicker::GetCoreTicker().AddTicker(
+		FTickerDelegate::CreateRaw(this, &FBugSplatSessionReplayRecorder::Tick),
+		Config.IntervalMs / 1000.0f);
+	bRecording = true;
+
+	UE_LOG(LogBugSplatSessionReplay, Log, TEXT("Session replay recording to %s"), *GetDirectory());
+	return true;
+}
+
+void FBugSplatSessionReplayRecorder::Stop()
+{
+	if (!bRecording)
+	{
+		return;
+	}
+
+	bRecording = false;
+	bStopping = true;
+
+	FTSTicker::GetCoreTicker().RemoveTicker(TickerHandle);
+	TickerHandle.Reset();
+
+	if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
+	{
+		FSlateApplication::Get().GetRenderer()->OnBackBufferReadyToPresent().Remove(BackBufferHandle);
+	}
+	BackBufferHandle.Reset();
+
+	FlushRenderingCommands();
+
+	const double WaitUntil = FPlatformTime::Seconds() + 5.0;
+	while (bWorkerBusy && FPlatformTime::Seconds() < WaitUntil)
+	{
+		FPlatformProcess::Sleep(0.001f);
+	}
+
+	ENQUEUE_RENDER_COMMAND(BugSplatSessionReplayRelease)(
+		[this](FRHICommandListImmediate& RHICmdList)
+		{
+			if (Readback_RenderThread)
+			{
+				if (Stage_RenderThread == EStage::Mapped)
+				{
+					Readback_RenderThread->Unlock();
+				}
+				delete Readback_RenderThread;
+				Readback_RenderThread = nullptr;
+			}
+			Stage_RenderThread = EStage::Idle;
+		});
+	FlushRenderingCommands();
+}
+
+bool FBugSplatSessionReplayRecorder::Tick(float DeltaTime)
+{
+	if (bPaused)
+	{
+		return true;
+	}
+
+	void* Window = nullptr;
+	if (GEngine && GEngine->GameViewport)
+	{
+		Window = GEngine->GameViewport->GetWindow().Get();
+	}
+
+	TargetWindow = Window;
+	if (Window)
+	{
+		bCaptureRequested = true;
+	}
+
+	return true;
+}
+
+#if BUGSPLAT_UE_AT_LEAST(5, 8)
+void FBugSplatSessionReplayRecorder::OnBackBufferReadyToPresent(SWindow& Window, ISlateViewportProvider& ViewportProvider)
+{
+	Capture_RenderThread(Window, ViewportProvider.GetBackBufferResource());
+}
+#elif BUGSPLAT_UE_AT_LEAST(5, 5)
+void FBugSplatSessionReplayRecorder::OnBackBufferReadyToPresent(SWindow& Window, const FTextureRHIRef& BackBuffer)
+{
+	Capture_RenderThread(Window, BackBuffer.GetReference());
+}
+#else
+void FBugSplatSessionReplayRecorder::OnBackBufferReadyToPresent(SWindow& Window, const FTexture2DRHIRef& BackBuffer)
+{
+	Capture_RenderThread(Window, BackBuffer.GetReference());
+}
+#endif
+
+void FBugSplatSessionReplayRecorder::Capture_RenderThread(SWindow& Window, FRHITexture* BackBuffer)
+{
+	if (bStopping || &Window != TargetWindow.load())
+	{
+		return;
+	}
+
+	FRHICommandListImmediate& RHICmdList = FRHICommandListExecutor::GetImmediateCommandList();
+
+	if (Stage_RenderThread == EStage::Mapped)
+	{
+		if (!bMappedReleased)
+		{
+			return;
+		}
+		Readback_RenderThread->Unlock();
+		Stage_RenderThread = EStage::Idle;
+	}
+
+	if (Stage_RenderThread == EStage::Copying)
+	{
+		// Locking before the fence has signalled would flush the RHI thread and wait on the GPU.
+		if (!Readback_RenderThread->IsReady())
+		{
+			return;
+		}
+
+		int32 RowPitchInPixels = 0;
+		int32 BufferHeight = 0;
+		const uint8* Data = static_cast<const uint8*>(Readback_RenderThread->Lock(RowPitchInPixels, &BufferHeight));
+		if (!Data || RowPitchInPixels < ReadbackSize_RenderThread.X)
+		{
+			if (Data)
+			{
+				Readback_RenderThread->Unlock();
+			}
+			Stage_RenderThread = EStage::Idle;
+			return;
+		}
+
+		Stage_RenderThread = EStage::Mapped;
+		bMappedReleased = false;
+		bWorkerBusy = true;
+
+		AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask,
+			[this, Data, RowPitchInPixels, Size = ReadbackSize_RenderThread, Format = ReadbackFormat_RenderThread, Timestamp = CopyTimestamp_RenderThread]()
+			{
+				ProcessFrame(Data, RowPitchInPixels, Size, Format, Timestamp);
+				bWorkerBusy = false;
+			});
+		return;
+	}
+
+	if (bWorkerBusy || bPaused || !BackBuffer || !bCaptureRequested.exchange(false))
+	{
+		return;
+	}
+
+	const FIntVector Size = BackBuffer->GetSizeXYZ();
+	const EPixelFormat Format = BackBuffer->GetFormat();
+	if (!BugSplatSessionReplay::IsSupportedFormat(Format) || Size.X <= 0 || Size.Y <= 0)
+	{
+		if (!bLoggedUnsupportedFormat_RenderThread)
+		{
+			bLoggedUnsupportedFormat_RenderThread = true;
+			UE_LOG(LogBugSplatSessionReplay, Log, TEXT("Session replay is not recording: back buffer format %s is not supported"), GetPixelFormatString(Format));
+		}
+		return;
+	}
+
+	if (!Readback_RenderThread || ReadbackSize_RenderThread != FIntPoint(Size.X, Size.Y) || ReadbackFormat_RenderThread != Format)
+	{
+		delete Readback_RenderThread;
+		Readback_RenderThread = new FRHIGPUTextureReadback(TEXT("BugSplatSessionReplay"));
+		ReadbackSize_RenderThread = FIntPoint(Size.X, Size.Y);
+		ReadbackFormat_RenderThread = Format;
+	}
+
+#if BUGSPLAT_UE_AT_LEAST(5, 5)
+	const ERHIAccess BackBufferAccess = ERHIAccess::Present;
+#else
+	const ERHIAccess BackBufferAccess = ERHIAccess::SRVGraphics;
+#endif
+
+	RHICmdList.Transition(FRHITransitionInfo(BackBuffer, ERHIAccess::Unknown, ERHIAccess::CopySrc));
+	Readback_RenderThread->EnqueueCopy(RHICmdList, BackBuffer);
+	RHICmdList.Transition(FRHITransitionInfo(BackBuffer, ERHIAccess::CopySrc, BackBufferAccess));
+
+	CopyTimestamp_RenderThread = FDateTime::UtcNow();
+	Stage_RenderThread = EStage::Copying;
+}
+
+void FBugSplatSessionReplayRecorder::ProcessFrame(const uint8* Data, int32 RowPitchInPixels, FIntPoint SourceSize, EPixelFormat Format, FDateTime Timestamp)
+{
+	const int32 LongEdge = FMath::Max(SourceSize.X, SourceSize.Y);
+	FIntPoint TargetSize = SourceSize;
+	if (LongEdge > Config.MaxSize)
+	{
+		TargetSize.X = FMath::Max(1, FMath::RoundToInt(float(SourceSize.X) * Config.MaxSize / LongEdge));
+		TargetSize.Y = FMath::Max(1, FMath::RoundToInt(float(SourceSize.Y) * Config.MaxSize / LongEdge));
+	}
+
+	TArray<FColor> Pixels;
+	switch (Format)
+	{
+	case PF_B8G8R8A8:
+		BugSplatSessionReplay::Downscale<PF_B8G8R8A8>(Data, RowPitchInPixels, SourceSize, TargetSize, Pixels);
+		break;
+	case PF_R8G8B8A8:
+		BugSplatSessionReplay::Downscale<PF_R8G8B8A8>(Data, RowPitchInPixels, SourceSize, TargetSize, Pixels);
+		break;
+	default:
+		BugSplatSessionReplay::Downscale<PF_A2B10G10R10>(Data, RowPitchInPixels, SourceSize, TargetSize, Pixels);
+		break;
+	}
+	bMappedReleased = true;
+
+	TSharedPtr<IImageWrapper> ImageWrapper = ImageWrapperModule->CreateImageWrapper(EImageFormat::JPEG);
+	if (!ImageWrapper.IsValid() || !ImageWrapper->SetRaw(Pixels.GetData(), int64(Pixels.Num()) * sizeof(FColor), TargetSize.X, TargetSize.Y, ERGBFormat::BGRA, 8))
+	{
+		return;
+	}
+
+	const TArray64<uint8> Jpeg = ImageWrapper->GetCompressed(Config.JpegQuality);
+	if (Jpeg.Num() > 0 && !bStopping)
+	{
+		StoreFrame(Jpeg, TargetSize, Timestamp);
+	}
+}
+
+void FBugSplatSessionReplayRecorder::StoreFrame(const TArray64<uint8>& Jpeg, FIntPoint InFrameSize, FDateTime Timestamp)
+{
+	int32 Slot;
+	bool bOverwriting;
+	{
+		FScopeLock Lock(&SlotsLock);
+		Slot = NextSlot;
+		NextSlot = (NextSlot + 1) % Config.FrameCount;
+		bOverwriting = Slots[Slot].bValid;
+		Slots[Slot].bValid = false;
+	}
+
+	// Drop the slot from the manifest before replacing its file so a crash in between never pairs the new image with the old timestamp.
+	if (bOverwriting)
+	{
+		WriteManifest();
+	}
+
+	if (!WriteFileAtomic(GetFramePath(Slot), Jpeg.GetData(), Jpeg.Num()))
+	{
+		return;
+	}
+
+	{
+		FScopeLock Lock(&SlotsLock);
+		Slots[Slot].bValid = true;
+		Slots[Slot].Sequence = NextSequence++;
+		Slots[Slot].Timestamp = Timestamp;
+		FrameSize = InFrameSize;
+	}
+
+	WriteManifest();
+}
+
+TArray<FString> FBugSplatSessionReplayRecorder::GetReplayFiles() const
+{
+	TArray<TPair<uint64, int32>> Ordered;
+	{
+		FScopeLock Lock(&SlotsLock);
+		for (int32 Index = 0; Index < Slots.Num(); ++Index)
+		{
+			if (Slots[Index].bValid)
+			{
+				Ordered.Emplace(Slots[Index].Sequence, Index);
+			}
+		}
+	}
+	Ordered.Sort([](const TPair<uint64, int32>& A, const TPair<uint64, int32>& B) { return A.Key < B.Key; });
+
+	TArray<FString> Files;
+	IFileManager& FileManager = IFileManager::Get();
+	for (const TPair<uint64, int32>& Entry : Ordered)
+	{
+		const FString Path = GetFramePath(Entry.Value);
+		if (FileManager.FileSize(*Path) > 0)
+		{
+			Files.Add(ToAbsolutePath(Path));
+		}
+	}
+
+	if (Files.Num() > 0 && FileManager.FileExists(*GetManifestPath()))
+	{
+		Files.Insert(ToAbsolutePath(GetManifestPath()), 0);
+	}
+	else
+	{
+		Files.Reset();
+	}
+	return Files;
+}
+
+TArray<FString> FBugSplatSessionReplayRecorder::GetReplayFilePaths() const
+{
+	TArray<FString> Paths;
+	Paths.Add(ToAbsolutePath(GetManifestPath()));
+	for (int32 Index = 0; Index < Config.FrameCount; ++Index)
+	{
+		Paths.Add(ToAbsolutePath(GetFramePath(Index)));
+	}
+	return Paths;
+}
+
+void FBugSplatSessionReplayRecorder::WriteManifest()
+{
+	struct FEntry
+	{
+		uint64 Sequence;
+		int32 Index;
+		FDateTime Timestamp;
+	};
+
+	TArray<FEntry> Entries;
+	FIntPoint Size;
+	{
+		FScopeLock Lock(&SlotsLock);
+		Size = FrameSize;
+		for (int32 Index = 0; Index < Slots.Num(); ++Index)
+		{
+			if (Slots[Index].bValid)
+			{
+				Entries.Add({ Slots[Index].Sequence, Index, Slots[Index].Timestamp });
+			}
+		}
+	}
+	Entries.Sort([](const FEntry& A, const FEntry& B) { return A.Sequence < B.Sequence; });
+
+	FString Json = FString::Printf(TEXT("{\"version\":1,\"sdk\":\"unreal\",\"intervalMs\":%d,\"width\":%d,\"height\":%d,\"frames\":["),
+		Config.IntervalMs, Size.X, Size.Y);
+
+	bool bFirst = true;
+	IFileManager& FileManager = IFileManager::Get();
+	for (const FEntry& Entry : Entries)
+	{
+		// A crash handler that moves attachments out on a non-fatal report leaves the slot empty.
+		if (FileManager.FileSize(*GetFramePath(Entry.Index)) <= 0)
+		{
+			continue;
+		}
+		Json += FString::Printf(TEXT("%s{\"file\":\"%s\",\"timestamp\":\"%s\"}"),
+			bFirst ? TEXT("") : TEXT(","), *GetFrameFileName(Entry.Index), *Entry.Timestamp.ToIso8601());
+		bFirst = false;
+	}
+	Json += TEXT("]}");
+
+	const FTCHARToUTF8 Utf8(*Json);
+	WriteFileAtomic(GetManifestPath(), reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
+}
+
+bool FBugSplatSessionReplayRecorder::WriteFileAtomic(const FString& Path, const uint8* Data, int64 Size) const
+{
+	const FString TempPath = Path + TEXT(".tmp");
+	{
+		TUniquePtr<FArchive> Writer(IFileManager::Get().CreateFileWriter(*TempPath, FILEWRITE_Silent));
+		if (!Writer)
+		{
+			return false;
+		}
+		if (Size > 0)
+		{
+			Writer->Serialize(const_cast<uint8*>(Data), Size);
+		}
+		Writer->Close();
+		if (Writer->IsError())
+		{
+			return false;
+		}
+	}
+
+	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
+	if (PlatformFile.MoveFile(*Path, *TempPath))
+	{
+		return true;
+	}
+
+	// Where the platform's rename can't replace an existing file.
+	PlatformFile.DeleteFile(*Path);
+	return PlatformFile.MoveFile(*Path, *TempPath);
+}

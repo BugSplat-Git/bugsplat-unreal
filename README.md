@@ -305,6 +305,34 @@ UBugSplatAttributes::SetAttribute(TEXT("userId"), TEXT("12345"));
 
 BugSplat can provide instructions for implementing Unreal crash reporting on Xbox and PlayStation. Please email us at [support@bugsplat.com](mailto:support@bugsplat.com) for more info.
 
+### Session Replay
+
+Session replay attaches the last few seconds of screenshots to each crash report so you can see what was on screen before the crash. It is off by default. While the game runs, the plugin keeps a small rolling buffer of low frame rate JPEG screenshots on disk; nothing is uploaded unless a crash report is sent.
+
+To turn it on, select `Enable Session Replay` in the `Session Replay` section of the BugSplat project settings. The defaults keep 20 frames, one per second, scaled so the long edge is at most 640 px, at JPEG quality 60. `Frame Interval (ms)`, `Frames Kept`, `Max Frame Size (px)` and `JPEG Quality` can be changed in the same section.
+
+Frames are written to `Saved/BugSplat/SessionReplay` as `bugsplat-replay-00.jpg` through `bugsplat-replay-19.jpg`, next to a `bugsplat-replay.json` manifest that lists the frames that hold a capture, oldest first. Files left over from a previous run are deleted at startup, so a report never shows frames from an earlier session. Capture reads the back buffer back from the GPU asynchronously and encodes on a background thread, so it does not stall the game or render thread. Session replay doesn't record in the editor.
+
+Pause capture while your game shows screens you don't want in crash reports, such as chat, account or payment details, and resume it afterwards. Frames captured before the pause are kept. From Blueprint, use the `Pause Session Replay` and `Resume Session Replay` nodes. From C++, add `BugSplatSessionReplay` to your module's dependencies and call:
+
+```cpp
+#include "BugSplatSessionReplay.h"
+
+UBugSplatSessionReplay::Pause();
+UBugSplatSessionReplay::Resume();
+```
+
+| Platform | Attached to crash reports |
+|----------|---------------------------|
+| Windows | Unreal Engine 5.6 and newer |
+| macOS and Linux | Unreal Engine 5.8 and newer |
+| Android | Yes |
+| iOS | No. The iOS crash reporter supports a single attachment, which the plugin uses for the log. Turn the setting off for iOS with `bEnableSessionReplay=False` under `[/Script/BugSplatRuntime.BugSplatEditorSettings]` in `Config/IOS/IOSEngine.ini`. |
+
+Older engine versions don't let a plugin add files to the crash report folder, so frames are recorded but not attached there.
+
+The recorder runs on any target where the engine can read back the viewport and write to the project's saved directory. If your crash handling is custom, `FBugSplatSessionReplayModule` in the `BugSplatSessionReplay` module exposes the replay directory (`GetDirectory`, `SetDirectory`), the files that currently make up the replay (`GetReplayFiles`) and every fixed path the recorder writes (`GetReplayFilePaths`), so you can add them to your own reports.
+
 ## 🏃 Usage
 
 Once you've installed the plugin, add the following C++ snippet to your game to generate a sample crash.
