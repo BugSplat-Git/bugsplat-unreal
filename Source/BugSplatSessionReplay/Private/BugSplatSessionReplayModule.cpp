@@ -121,6 +121,14 @@ void FBugSplatSessionReplayModule::Resume()
 	}
 }
 
+void FBugSplatSessionReplayModule::StopForCrash()
+{
+	if (Recorder)
+	{
+		Recorder->StopForCrash();
+	}
+}
+
 bool FBugSplatSessionReplayModule::IsPaused() const
 {
 	return Recorder && Recorder->IsPaused();

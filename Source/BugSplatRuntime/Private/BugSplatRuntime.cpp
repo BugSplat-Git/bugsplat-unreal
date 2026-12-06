@@ -353,6 +353,10 @@ void FBugSplatRuntimeModule::AddSessionReplayToCrashContext()
 #if WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))
 	SessionReplayCrashContextHandle = FGenericCrashContext::OnAdditionalCrashContextDelegate().AddLambda([this](FCrashContextExtendedWriter& Writer)
 	{
+		if (GIsCriticalError)
+		{
+			FBugSplatSessionReplayModule::Get().StopForCrash();
+		}
 		for (const FString& Path : SessionReplayFilePaths)
 		{
 			Writer.MoveFile(*Path);

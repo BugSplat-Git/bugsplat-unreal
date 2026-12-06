@@ -58,7 +58,7 @@ public:
 	int32 SessionReplayIntervalMs;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Session Replay",
-		Meta = (DisplayName = "Frames Kept", ToolTip = "Number of session replay frames kept on disk and attached to crash reports", ClampMin = "1", ClampMax = "100", UIMin = "1", UIMax = "100", EditCondition = "bEnableSessionReplay"))
+		Meta = (DisplayName = "Frames Kept", ToolTip = "Number of session replay frames kept on disk and attached to crash reports. Each frame is a separate attachment; some crash handlers cap the number of attachments.", ClampMin = "1", ClampMax = "100", UIMin = "1", UIMax = "100", EditCondition = "bEnableSessionReplay"))
 	int32 SessionReplayFrameCount;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Session Replay",

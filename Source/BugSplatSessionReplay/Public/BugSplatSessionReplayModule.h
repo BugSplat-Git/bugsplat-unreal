@@ -31,6 +31,9 @@ public:
 	void Resume();
 	bool IsPaused() const;
 
+	/** Stop all capture and file writes for the rest of the process. Call from a crash handler before it reads the replay files. Thread-safe. */
+	void StopForCrash();
+
 	/** Absolute path of the directory holding the frames and manifest. */
 	FString GetDirectory() const;
 

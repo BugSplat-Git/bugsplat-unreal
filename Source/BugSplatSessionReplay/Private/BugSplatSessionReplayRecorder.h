@@ -41,6 +41,7 @@ public:
 
 	bool IsRecording() const { return bRecording; }
 	void SetPaused(bool bInPaused) { bPaused = bInPaused; }
+	void StopForCrash() { bCrashing = true; }
 	bool IsPaused() const { return bPaused; }
 
 	FString GetDirectory() const;
@@ -56,6 +57,8 @@ private:
 	};
 
 	bool Tick(float DeltaTime);
+	void OnSystemError();
+	bool IsCrashing() const;
 
 #if BUGSPLAT_UE_AT_LEAST(5, 8)
 	void OnBackBufferReadyToPresent(SWindow& Window, ISlateViewportProvider& ViewportProvider);
@@ -79,10 +82,12 @@ private:
 	IImageWrapperModule* ImageWrapperModule = nullptr;
 	FTSTicker::FDelegateHandle TickerHandle;
 	FDelegateHandle BackBufferHandle;
+	FDelegateHandle SystemErrorHandle;
 
 	std::atomic<bool> bRecording{ false };
 	std::atomic<bool> bPaused{ false };
 	std::atomic<bool> bStopping{ false };
+	std::atomic<bool> bCrashing{ false };
 	std::atomic<bool> bCaptureRequested{ false };
 	std::atomic<bool> bMappedReleased{ false };
 	std::atomic<bool> bWorkerBusy{ false };
@@ -95,6 +100,7 @@ private:
 	EPixelFormat ReadbackFormat_RenderThread = PF_Unknown;
 	FDateTime CopyTimestamp_RenderThread;
 	bool bLoggedUnsupportedFormat_RenderThread = false;
+	bool bLoggedHDR_RenderThread = false;
 
 	mutable FCriticalSection SlotsLock;
 	TArray<FSlot> Slots;

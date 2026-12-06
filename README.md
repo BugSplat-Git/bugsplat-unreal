@@ -311,7 +311,9 @@ Session replay attaches the last few seconds of screenshots to each crash report
 
 To turn it on, select `Enable Session Replay` in the `Session Replay` section of the BugSplat project settings. The defaults keep 20 frames, one per second, scaled so the long edge is at most 640 px, at JPEG quality 60. `Frame Interval (ms)`, `Frames Kept`, `Max Frame Size (px)` and `JPEG Quality` can be changed in the same section.
 
-Frames are written to `Saved/BugSplat/SessionReplay` as `bugsplat-replay-00.jpg` through `bugsplat-replay-19.jpg`, next to a `bugsplat-replay.json` manifest that lists the frames that hold a capture, oldest first. Files left over from a previous run are deleted at startup, so a report never shows frames from an earlier session. Capture reads the back buffer back from the GPU asynchronously and encodes on a background thread, so it does not stall the game or render thread. Session replay doesn't record in the editor.
+Each kept frame is a separate attachment, so raising `Frames Kept` above the default adds files to every report. Some crash handlers cap the number of attachments, and extra frames can crowd out other attachments such as logs.
+
+Frames are written to `Saved/BugSplat/SessionReplay` as `bugsplat-replay-00.jpg` through `bugsplat-replay-19.jpg`, next to a `bugsplat-replay.json` manifest that lists the frames that hold a capture, oldest first. Files left over from a previous run are deleted at startup, so a report never shows frames from an earlier session. Capture reads the back buffer back from the GPU asynchronously and encodes on a background thread, so it does not stall the game or render thread. Session replay doesn't record in the editor, or while HDR output is enabled.
 
 Pause capture while your game shows screens you don't want in crash reports, such as chat, account or payment details, and resume it afterwards. Frames captured before the pause are kept. From Blueprint, use the `Pause Session Replay` and `Resume Session Replay` nodes. From C++, add `BugSplatSessionReplay` to your module's dependencies and call:
 

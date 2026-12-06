@@ -7,11 +7,13 @@
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformFileManager.h"
 #include "HAL/PlatformProcess.h"
 #include "IImageWrapper.h"
 #include "IImageWrapperModule.h"
 #include "Misc/App.h"
+#include "Misc/CoreDelegates.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeLock.h"
 #include "Modules/ModuleManager.h"
@@ -23,6 +25,9 @@
 #if BUGSPLAT_UE_AT_LEAST(5, 8)
 #include "Slate/SlateViewportProvider.h"
 #endif
+#if PLATFORM_MICROSOFT
+#include "Microsoft/WindowsHWrapper.h"
+#endif
 
 DEFINE_LOG_CATEGORY(LogBugSplatSessionReplay);
 
@@ -31,6 +36,12 @@ namespace BugSplatSessionReplay
 	static bool IsSupportedFormat(EPixelFormat Format)
 	{
 		return Format == PF_B8G8R8A8 || Format == PF_R8G8B8A8 || Format == PF_A2B10G10R10;
+	}
+
+	static bool IsHDROutputEnabled_RenderThread()
+	{
+		static const TConsoleVariableData<int32>* CVar = IConsoleManager::Get().FindTConsoleVariableDataInt(TEXT("r.HDR.EnableHDROutput"));
+		return CVar && CVar->GetValueOnRenderThread() != 0;
 	}
 
 	template <EPixelFormat Format>
@@ -177,6 +188,7 @@ bool FBugSplatSessionReplayRecorder::Start()
 	}
 
 	bStopping = false;
+	SystemErrorHandle = FCoreDelegates::OnHandleSystemError.AddRaw(this, &FBugSplatSessionReplayRecorder::OnSystemError);
 	BackBufferHandle = FSlateApplication::Get().GetRenderer()->OnBackBufferReadyToPresent().AddRaw(this, &FBugSplatSessionReplayRecorder::OnBackBufferReadyToPresent);
 	TickerHandle = FTSTicker::GetCoreTicker().AddTicker(
 		FTickerDelegate::CreateRaw(this, &FBugSplatSessionReplayRecorder::Tick),
@@ -199,6 +211,8 @@ void FBugSplatSessionReplayRecorder::Stop()
 
 	FTSTicker::GetCoreTicker().RemoveTicker(TickerHandle);
 	TickerHandle.Reset();
+	FCoreDelegates::OnHandleSystemError.Remove(SystemErrorHandle);
+	SystemErrorHandle.Reset();
 
 	if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
 	{
@@ -231,9 +245,19 @@ void FBugSplatSessionReplayRecorder::Stop()
 	FlushRenderingCommands();
 }
 
+void FBugSplatSessionReplayRecorder::OnSystemError()
+{
+	bCrashing = true;
+}
+
+bool FBugSplatSessionReplayRecorder::IsCrashing() const
+{
+	return bCrashing || GIsCriticalError;
+}
+
 bool FBugSplatSessionReplayRecorder::Tick(float DeltaTime)
 {
-	if (bPaused)
+	if (bPaused || IsCrashing())
 	{
 		return true;
 	}
@@ -323,8 +347,18 @@ void FBugSplatSessionReplayRecorder::Capture_RenderThread(SWindow& Window, FRHIT
 		return;
 	}
 
-	if (bWorkerBusy || bPaused || !BackBuffer || !bCaptureRequested.exchange(false))
+	if (bWorkerBusy || bPaused || IsCrashing() || !BackBuffer || !bCaptureRequested.exchange(false))
 	{
+		return;
+	}
+
+	if (BugSplatSessionReplay::IsHDROutputEnabled_RenderThread())
+	{
+		if (!bLoggedHDR_RenderThread)
+		{
+			bLoggedHDR_RenderThread = true;
+			UE_LOG(LogBugSplatSessionReplay, Log, TEXT("Session replay does not capture while HDR output is enabled"));
+		}
 		return;
 	}
 
@@ -418,7 +452,7 @@ void FBugSplatSessionReplayRecorder::StoreFrame(const TArray64<uint8>& Jpeg, FIn
 		WriteManifest();
 	}
 
-	if (!WriteFileAtomic(GetFramePath(Slot), Jpeg.GetData(), Jpeg.Num()))
+	if (IsCrashing() || !WriteFileAtomic(GetFramePath(Slot), Jpeg.GetData(), Jpeg.Num()))
 	{
 		return;
 	}
@@ -484,6 +518,12 @@ TArray<FString> FBugSplatSessionReplayRecorder::GetReplayFilePaths() const
 
 void FBugSplatSessionReplayRecorder::WriteManifest()
 {
+	// A crash handler may be copying the files; keep the manifest and frames from the same moment.
+	if (IsCrashing())
+	{
+		return;
+	}
+
 	struct FEntry
 	{
 		uint64 Sequence;
@@ -548,6 +588,12 @@ bool FBugSplatSessionReplayRecorder::WriteFileAtomic(const FString& Path, const 
 		}
 	}
 
+#if PLATFORM_MICROSOFT
+	// MoveFileW fails when the target exists; a delete then move would leave a moment with no file for an out-of-process copier.
+	const FString From = FPaths::ConvertRelativePathToFull(TempPath).Replace(TEXT("/"), TEXT("\\"));
+	const FString To = FPaths::ConvertRelativePathToFull(Path).Replace(TEXT("/"), TEXT("\\"));
+	return ::MoveFileExW(*From, *To, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
 	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
 	if (PlatformFile.MoveFile(*Path, *TempPath))
 	{
@@ -557,4 +603,5 @@ bool FBugSplatSessionReplayRecorder::WriteFileAtomic(const FString& Path, const 
 	// Where the platform's rename can't replace an existing file.
 	PlatformFile.DeleteFile(*Path);
 	return PlatformFile.MoveFile(*Path, *TempPath);
+#endif
 }
