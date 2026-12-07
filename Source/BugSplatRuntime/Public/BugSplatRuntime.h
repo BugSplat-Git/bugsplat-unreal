@@ -29,7 +29,7 @@ private:
 
 	FDelegateHandle PostEngineInitHandle;
 	FDelegateHandle SessionReplayCrashContextHandle;
-	TArray<FString> SessionReplayFilePaths;
+	FString SessionReplayCrashPath;
 
 	UBugSplatEditorSettings* BugSplatEditorSettings;
 };

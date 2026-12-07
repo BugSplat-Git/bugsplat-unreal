@@ -4,6 +4,8 @@
 #include "BugSplatSessionReplay.h"
 #include "BugSplatSessionReplayRecorder.h"
 
+#include "HAL/FileManager.h"
+#include "Interfaces/IPluginManager.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/CoreDelegates.h"
 #include "Misc/Paths.h"
@@ -29,7 +31,12 @@ namespace BugSplatSessionReplay
 	{
 		FBugSplatSessionReplayConfig Config;
 		Config.IntervalMs = ReadSetting(TEXT("SessionReplayIntervalMs"), Config.IntervalMs, 100, 60000);
-		Config.FrameCount = ReadSetting(TEXT("SessionReplayFrameCount"), Config.FrameCount, 1, 100);
+		Config.FrameCount = ReadSetting(TEXT("SessionReplayFrameCount"), Config.FrameCount, 1, 120);
+		Config.SlotCapacity = ReadSetting(TEXT("SessionReplaySlotCapacityKiB"), Config.SlotCapacity / 1024, 4, 1024) * 1024;
+		while (Config.FrameCount > 1 && FBugSplatSessionReplayRecorder::GetBufferSize(Config) > 16 * 1024 * 1024)
+		{
+			--Config.FrameCount;
+		}
 		Config.MaxSize = ReadSetting(TEXT("SessionReplayMaxSize"), Config.MaxSize, 64, 4096);
 		Config.JpegQuality = ReadSetting(TEXT("SessionReplayJpegQuality"), Config.JpegQuality, 1, 100);
 		return Config;
@@ -48,6 +55,12 @@ namespace BugSplatSessionReplay
 	{
 		return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("BugSplat"), TEXT("SessionReplay"));
 	}
+
+	static FString PluginVersion()
+	{
+		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("BugSplat"));
+		return Plugin.IsValid() ? Plugin->GetDescriptor().VersionName : FString();
+	}
 }
 
 void FBugSplatSessionReplayModule::StartupModule()
@@ -57,6 +70,7 @@ void FBugSplatSessionReplayModule::StartupModule()
 		return;
 	}
 
+	Recorder = MakeUnique<FBugSplatSessionReplayRecorder>(BugSplatSessionReplay::ReadConfig(), BugSplatSessionReplay::PluginVersion());
 	SetDirectory(BugSplatSessionReplay::DefaultDirectory());
 	PostEngineInitHandle = BugSplatSessionReplay::OnPostEngineInit().AddRaw(this, &FBugSplatSessionReplayModule::OnPostEngineInit);
 	PreExitHandle = FCoreDelegates::OnPreExit.AddRaw(this, &FBugSplatSessionReplayModule::OnPreExit);
@@ -134,39 +148,65 @@ bool FBugSplatSessionReplayModule::IsPaused() const
 	return Recorder && Recorder->IsPaused();
 }
 
-FString FBugSplatSessionReplayModule::GetDirectory() const
+const TCHAR* FBugSplatSessionReplayModule::GetReplayFileName()
 {
-	return Recorder ? Recorder->GetDirectory() : FString();
+	return TEXT("bugsplat-replay.bsr");
 }
 
-bool FBugSplatSessionReplayModule::SetDirectory(const FString& Directory)
+const void* FBugSplatSessionReplayModule::GetReplayBuffer() const
 {
-	if (GIsEditor || IsRunningCommandlet() || !BugSplatSessionReplay::ReadEnabled() || (Recorder && Recorder->IsRecording()))
+	return Recorder ? Recorder->GetBuffer() : nullptr;
+}
+
+int64 FBugSplatSessionReplayModule::GetReplayBufferSize() const
+{
+	return Recorder ? Recorder->GetBufferSize() : 0;
+}
+
+FString FBugSplatSessionReplayModule::GetDirectory() const
+{
+	return Directory.IsEmpty() ? FString() : IFileManager::Get().ConvertToAbsolutePathForExternalAppForWrite(*Directory);
+}
+
+bool FBugSplatSessionReplayModule::SetDirectory(const FString& InDirectory)
+{
+	if (!Recorder)
 	{
 		return false;
 	}
 
-	const bool bPaused = Recorder && Recorder->IsPaused();
-	TUniquePtr<FBugSplatSessionReplayRecorder> NewRecorder = MakeUnique<FBugSplatSessionReplayRecorder>(BugSplatSessionReplay::ReadConfig(), Directory);
-	if (!NewRecorder->Prepare())
+	IFileManager& FileManager = IFileManager::Get();
+	if (!FileManager.MakeDirectory(*InDirectory, true))
 	{
-		UE_LOG(LogBugSplatSessionReplay, Log, TEXT("Session replay is not recording: can't write to %s"), *NewRecorder->GetDirectory());
 		return false;
 	}
 
-	NewRecorder->SetPaused(bPaused);
-	Recorder = MoveTemp(NewRecorder);
+	// Leftovers from an earlier run are not this session's frames.
+	TArray<FString> StaleFiles;
+	FileManager.FindFiles(StaleFiles, *FPaths::Combine(InDirectory, TEXT("bugsplat-replay*")), true, false);
+	for (const FString& StaleFile : StaleFiles)
+	{
+		FileManager.Delete(*FPaths::Combine(InDirectory, StaleFile), false, true, true);
+	}
+
+	Directory = InDirectory;
 	return true;
 }
 
-TArray<FString> FBugSplatSessionReplayModule::GetReplayFiles() const
+FString FBugSplatSessionReplayModule::EnableReplayFile()
 {
-	return Recorder ? Recorder->GetReplayFiles() : TArray<FString>();
-}
+	if (!Recorder || Directory.IsEmpty())
+	{
+		return FString();
+	}
 
-TArray<FString> FBugSplatSessionReplayModule::GetReplayFilePaths() const
-{
-	return Recorder ? Recorder->GetReplayFilePaths() : TArray<FString>();
+	const FString Path = FPaths::Combine(Directory, GetReplayFileName());
+	if (!Recorder->EnableFile(Path))
+	{
+		UE_LOG(LogBugSplatSessionReplay, Log, TEXT("Session replay can't write %s"), *Path);
+		return FString();
+	}
+	return IFileManager::Get().ConvertToAbsolutePathForExternalAppForWrite(*Path);
 }
 
 void UBugSplatSessionReplay::Pause()
@@ -193,11 +233,6 @@ bool UBugSplatSessionReplay::IsPaused()
 bool UBugSplatSessionReplay::IsRecording()
 {
 	return FBugSplatSessionReplayModule::IsAvailable() && FBugSplatSessionReplayModule::Get().IsRecording();
-}
-
-TArray<FString> UBugSplatSessionReplay::GetReplayFiles()
-{
-	return FBugSplatSessionReplayModule::IsAvailable() ? FBugSplatSessionReplayModule::Get().GetReplayFiles() : TArray<FString>();
 }
 
 IMPLEMENT_MODULE(FBugSplatSessionReplayModule, BugSplatSessionReplay)

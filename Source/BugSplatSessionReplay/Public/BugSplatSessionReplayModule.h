@@ -8,9 +8,8 @@
 class FBugSplatSessionReplayRecorder;
 
 /**
- * Session replay keeps a ring of low frame rate JPEG screenshots and a JSON manifest on disk.
- * It only records; crash reporting code decides how the files get into a report, using the
- * paths returned here.
+ * Session replay keeps the last few low frame rate JPEG screenshots in one in-memory ring buffer in the
+ * BSR1 format. It only records; crash reporting code decides how the buffer gets into a report.
  */
 class BUGSPLATSESSIONREPLAY_API FBugSplatSessionReplayModule : public IModuleInterface
 {
@@ -21,7 +20,10 @@ public:
 	static FBugSplatSessionReplayModule& Get();
 	static bool IsAvailable();
 
-	/** True when session replay is enabled in the project settings. */
+	/** File name the replay buffer must have in a crash report. */
+	static const TCHAR* GetReplayFileName();
+
+	/** True when session replay is enabled in the project settings and the buffer has been allocated. */
 	bool IsEnabled() const;
 
 	/** True once frames are being captured. False when disabled or when this target can't capture. */
@@ -31,34 +33,35 @@ public:
 	void Resume();
 	bool IsPaused() const;
 
-	/** Stop all capture and file writes for the rest of the process. Call from a crash handler before it reads the replay files. Thread-safe. */
+	/** Stop all capture and writes for the rest of the process. Call from a crash handler before it reads the buffer. Thread-safe. */
 	void StopForCrash();
 
-	/** Absolute path of the directory holding the frames and manifest. */
+	/**
+	 * The replay buffer. It stays at this address and is never freed while the process runs, and it is
+	 * self-validating, so a crash handler can copy it raw at any moment without locking. Null when disabled.
+	 */
+	const void* GetReplayBuffer() const;
+	int64 GetReplayBufferSize() const;
+
+	/** Absolute path of the directory used for the replay file, when one is needed. */
 	FString GetDirectory() const;
 
-	/**
-	 * Use a different directory for the frames and manifest. Only allowed before recording starts
-	 * (after engine init); call it from a module that loads earlier. Returns false if it is too late
-	 * or the directory can't be created.
-	 */
+	/** Use a different directory for the replay file. Call before EnableReplayFile. Returns false if the directory can't be created. */
 	bool SetDirectory(const FString& Directory);
 
-	/** Absolute paths of the manifest and the frames it lists, oldest frame first. Empty when nothing has been recorded. */
-	TArray<FString> GetReplayFiles() const;
-
 	/**
-	 * Absolute paths of every file session replay can write: the manifest followed by each ring slot.
-	 * For crash handlers that register attachment paths once and read them at crash time.
-	 * These files exist from module startup; slots not listed in the manifest are empty.
+	 * For crash handlers that can only attach files: keep one copy of the buffer on disk, named
+	 * GetReplayFileName(), updated in place after every frame. Returns its absolute path, or an empty
+	 * string when disabled or the file can't be written.
 	 */
-	TArray<FString> GetReplayFilePaths() const;
+	FString EnableReplayFile();
 
 private:
 	void OnPostEngineInit();
 	void OnPreExit();
 
 	TUniquePtr<FBugSplatSessionReplayRecorder> Recorder;
+	FString Directory;
 	FDelegateHandle PostEngineInitHandle;
 	FDelegateHandle PreExitHandle;
 };

@@ -307,13 +307,11 @@ BugSplat can provide instructions for implementing Unreal crash reporting on Xbo
 
 ### Session Replay
 
-Session replay attaches the last few seconds of screenshots to each crash report so you can see what was on screen before the crash. It is off by default. While the game runs, the plugin keeps a small rolling buffer of low frame rate JPEG screenshots on disk; nothing is uploaded unless a crash report is sent.
+Session replay attaches the last few seconds of screenshots to each crash report so you can see what was on screen before the crash. It is off by default. While the game runs, the plugin keeps a small ring of low frame rate JPEG screenshots in memory; nothing is uploaded unless a crash report is sent.
 
-To turn it on, select `Enable Session Replay` in the `Session Replay` section of the BugSplat project settings. The defaults keep 20 frames, one per second, scaled so the long edge is at most 640 px, at JPEG quality 60. `Frame Interval (ms)`, `Frames Kept`, `Max Frame Size (px)` and `JPEG Quality` can be changed in the same section.
+To turn it on, select `Enable Session Replay` in the `Session Replay` section of the BugSplat project settings. The defaults keep 20 frames, one per second, scaled so the long edge is at most 640 px, at JPEG quality 60, with 96 KiB reserved per frame (about 1.9 MiB in total). `Frame Interval (ms)`, `Frames Kept`, `Frame Slot Size (KiB)`, `Max Frame Size (px)` and `JPEG Quality` can be changed in the same section. A frame larger than its slot is re-encoded once at lower quality and dropped if it still doesn't fit. The buffer is capped at 16 MiB.
 
-Each kept frame is a separate attachment, so raising `Frames Kept` above the default adds files to every report. Some crash handlers cap the number of attachments, and extra frames can crowd out other attachments such as logs.
-
-Frames are written to `Saved/BugSplat/SessionReplay` as `bugsplat-replay-00.jpg` through `bugsplat-replay-19.jpg`, next to a `bugsplat-replay.json` manifest that lists the frames that hold a capture, oldest first. Files left over from a previous run are deleted at startup, so a report never shows frames from an earlier session. Capture reads the back buffer back from the GPU asynchronously and encodes on a background thread, so it does not stall the game or render thread. Session replay doesn't record in the editor, or while HDR output is enabled.
+All frames travel in one attachment, `bugsplat-replay.bsr`, so session replay adds at most one file to a report however many frames you keep. Capture reads the back buffer back from the GPU asynchronously and encodes on a background thread, so it does not stall the game or render thread. Session replay doesn't record in the editor, or while HDR output is enabled.
 
 Pause capture while your game shows screens you don't want in crash reports, such as chat, account or payment details, and resume it afterwards. Frames captured before the pause are kept. From Blueprint, use the `Pause Session Replay` and `Resume Session Replay` nodes. From C++, add `BugSplatSessionReplay` to your module's dependencies and call:
 
@@ -324,16 +322,16 @@ UBugSplatSessionReplay::Pause();
 UBugSplatSessionReplay::Resume();
 ```
 
-| Platform | Attached to crash reports |
-|----------|---------------------------|
-| Windows | Unreal Engine 5.6 and newer |
-| macOS and Linux | Unreal Engine 5.8 and newer |
-| Android | Yes |
-| iOS | No. The iOS crash reporter supports a single attachment, which the plugin uses for the log. Turn the setting off for iOS with `bEnableSessionReplay=False` under `[/Script/BugSplatRuntime.BugSplatEditorSettings]` in `Config/IOS/IOSEngine.ini`. |
+| Platform | How the replay reaches the crash report |
+|----------|-----------------------------------------|
+| Windows, macOS and Linux, Unreal Engine 5.8 and newer | Written from memory into the report when the crash is handled. Nothing is written to disk while the game runs. |
+| Windows, Unreal Engine 5.6 and 5.7 | One file in `Saved/BugSplat/SessionReplay`, updated in place after every frame and moved into the report at crash time. |
+| Android | One file in `Saved/BugSplat/SessionReplay`, updated in place after every frame and attached by the BugSplat Android SDK. |
+| iOS | Not attached. The iOS crash reporter supports a single attachment, which the plugin uses for the log. Turn the setting off for iOS with `bEnableSessionReplay=False` under `[/Script/BugSplatRuntime.BugSplatEditorSettings]` in `Config/IOS/IOSEngine.ini`. |
 
-Older engine versions don't let a plugin add files to the crash report folder, so frames are recorded but not attached there.
+On older engine versions the replay is recorded but not attached, because those versions don't let a plugin add a file to the crash report folder.
 
-The recorder runs on any target where the engine can read back the viewport and write to the project's saved directory. If your crash handling is custom, `FBugSplatSessionReplayModule` in the `BugSplatSessionReplay` module exposes the replay directory (`GetDirectory`, `SetDirectory`), the files that currently make up the replay (`GetReplayFiles`) and every fixed path the recorder writes (`GetReplayFilePaths`), so you can add them to your own reports.
+The recorder runs on any target where the engine can read back the viewport. If your crash handling is custom, `FBugSplatSessionReplayModule` in the `BugSplatSessionReplay` module exposes the replay buffer (`GetReplayBuffer`, `GetReplayBufferSize`), which stays at a fixed address for the life of the process and can be copied as is into a report as `bugsplat-replay.bsr`. Call `StopForCrash` first. If your handler can only attach files, `EnableReplayFile` keeps one copy on disk and returns its path, and `SetDirectory` chooses where it goes.
 
 ## 🏃 Usage
 

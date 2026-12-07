@@ -23,8 +23,4 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "BugSplat", Meta = (DisplayName = "Is Session Replay Recording"))
 	static bool IsRecording();
-
-	/** Absolute paths of the session replay manifest and the frames it lists, oldest frame first. */
-	UFUNCTION(BlueprintPure, Category = "BugSplat", Meta = (DisplayName = "Get Session Replay Files"))
-	static TArray<FString> GetReplayFiles();
 };

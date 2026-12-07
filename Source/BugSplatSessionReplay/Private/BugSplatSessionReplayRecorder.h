@@ -22,6 +22,7 @@ struct FBugSplatSessionReplayConfig
 {
 	int32 IntervalMs = 1000;
 	int32 FrameCount = 20;
+	int32 SlotCapacity = 96 * 1024;
 	int32 MaxSize = 640;
 	int32 JpegQuality = 60;
 };
@@ -29,33 +30,25 @@ struct FBugSplatSessionReplayConfig
 class FBugSplatSessionReplayRecorder
 {
 public:
-	FBugSplatSessionReplayRecorder(const FBugSplatSessionReplayConfig& InConfig, const FString& InDirectory);
+	FBugSplatSessionReplayRecorder(const FBugSplatSessionReplayConfig& InConfig, const FString& InSdkVersion);
 	~FBugSplatSessionReplayRecorder();
 
-	static FString GetFrameFileName(int32 Index);
-	static FString GetManifestFileName();
+	static int64 GetBufferSize(const FBugSplatSessionReplayConfig& InConfig);
 
-	bool Prepare();
 	bool Start();
 	void Stop();
 
 	bool IsRecording() const { return bRecording; }
 	void SetPaused(bool bInPaused) { bPaused = bInPaused; }
-	void StopForCrash() { bCrashing = true; }
 	bool IsPaused() const { return bPaused; }
+	void StopForCrash() { bCrashing = true; }
 
-	FString GetDirectory() const;
-	TArray<FString> GetReplayFiles() const;
-	TArray<FString> GetReplayFilePaths() const;
+	const void* GetBuffer() const { return Buffer; }
+	int64 GetBufferSize() const { return BufferSize; }
+
+	bool EnableFile(const FString& Path);
 
 private:
-	struct FSlot
-	{
-		bool bValid = false;
-		uint64 Sequence = 0;
-		FDateTime Timestamp;
-	};
-
 	bool Tick(float DeltaTime);
 	void OnSystemError();
 	bool IsCrashing() const;
@@ -70,15 +63,13 @@ private:
 	void Capture_RenderThread(SWindow& Window, FRHITexture* BackBuffer);
 	void ProcessFrame(const uint8* Data, int32 RowPitchInPixels, FIntPoint SourceSize, EPixelFormat Format, FDateTime Timestamp);
 	void StoreFrame(const TArray64<uint8>& Jpeg, FIntPoint FrameSize, FDateTime Timestamp);
-	void WriteManifest();
-
-	FString GetFramePath(int32 Index) const;
-	FString GetManifestPath() const;
-	FString ToAbsolutePath(const FString& Path) const;
-	bool WriteFileAtomic(const FString& Path, const uint8* Data, int64 Size) const;
+	void WriteFileSlot(uint32 Slot);
 
 	const FBugSplatSessionReplayConfig Config;
-	const FString Directory;
+	const uint32 DataOffset;
+	const int64 BufferSize;
+	uint8* Buffer = nullptr;
+
 	IImageWrapperModule* ImageWrapperModule = nullptr;
 	FTSTicker::FDelegateHandle TickerHandle;
 	FDelegateHandle BackBufferHandle;
@@ -102,9 +93,7 @@ private:
 	bool bLoggedUnsupportedFormat_RenderThread = false;
 	bool bLoggedHDR_RenderThread = false;
 
-	mutable FCriticalSection SlotsLock;
-	TArray<FSlot> Slots;
-	int32 NextSlot = 0;
-	uint64 NextSequence = 1;
-	FIntPoint FrameSize = FIntPoint::ZeroValue;
+	FCriticalSection WriteLock;
+	uint32 NextFrame = 1;
+	FString FilePath;
 };

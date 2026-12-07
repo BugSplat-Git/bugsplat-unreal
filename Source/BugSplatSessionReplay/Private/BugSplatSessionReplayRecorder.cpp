@@ -6,7 +6,6 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
-#include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformFileManager.h"
 #include "HAL/PlatformProcess.h"
@@ -14,7 +13,6 @@
 #include "IImageWrapperModule.h"
 #include "Misc/App.h"
 #include "Misc/CoreDelegates.h"
-#include "Misc/Paths.h"
 #include "Misc/ScopeLock.h"
 #include "Modules/ModuleManager.h"
 #include "RHICommandList.h"
@@ -24,9 +22,6 @@
 #include "Widgets/SWindow.h"
 #if BUGSPLAT_UE_AT_LEAST(5, 8)
 #include "Slate/SlateViewportProvider.h"
-#endif
-#if PLATFORM_MICROSOFT
-#include "Microsoft/WindowsHWrapper.h"
 #endif
 
 DEFINE_LOG_CATEGORY(LogBugSplatSessionReplay);
@@ -97,11 +92,104 @@ namespace BugSplatSessionReplay
 	}
 }
 
-FBugSplatSessionReplayRecorder::FBugSplatSessionReplayRecorder(const FBugSplatSessionReplayConfig& InConfig, const FString& InDirectory)
-	: Config(InConfig)
-	, Directory(InDirectory)
+namespace BugSplatSessionReplay
 {
-	Slots.SetNum(Config.FrameCount);
+	static uint32 Crc32Table[256];
+
+	static void InitCrc32()
+	{
+		for (uint32 Index = 0; Index < 256; ++Index)
+		{
+			uint32 Value = Index;
+			for (int32 Bit = 0; Bit < 8; ++Bit)
+			{
+				Value = (Value & 1) ? (0xEDB88320u ^ (Value >> 1)) : (Value >> 1);
+			}
+			Crc32Table[Index] = Value;
+		}
+	}
+
+	static uint32 Crc32(const uint8* Data, int64 Length)
+	{
+		uint32 Crc = 0xFFFFFFFFu;
+		for (int64 Index = 0; Index < Length; ++Index)
+		{
+			Crc = Crc32Table[(Crc ^ Data[Index]) & 0xFF] ^ (Crc >> 8);
+		}
+		return Crc ^ 0xFFFFFFFFu;
+	}
+
+	static int64 ToUnixMicroseconds(const FDateTime& Time)
+	{
+		return (Time.GetTicks() - FDateTime(1970, 1, 1).GetTicks()) / ETimespan::TicksPerMicrosecond;
+	}
+
+	template <typename T>
+	static FORCEINLINE void Put(uint8* Base, uint32 Offset, T Value)
+	{
+		FMemory::Memcpy(Base + Offset, &Value, sizeof(T));
+	}
+
+	template <typename T>
+	static FORCEINLINE T Get(const uint8* Base, uint32 Offset)
+	{
+		T Value;
+		FMemory::Memcpy(&Value, Base + Offset, sizeof(T));
+		return Value;
+	}
+
+	constexpr uint32 HeaderSize = 128;
+	constexpr uint32 EntrySize = 32;
+
+	static uint32 DataOffset(uint32 SlotCount)
+	{
+		return Align(HeaderSize + EntrySize * SlotCount, 4096u);
+	}
+}
+
+int64 FBugSplatSessionReplayRecorder::GetBufferSize(const FBugSplatSessionReplayConfig& InConfig)
+{
+	return int64(BugSplatSessionReplay::DataOffset(InConfig.FrameCount)) + int64(InConfig.FrameCount) * InConfig.SlotCapacity;
+}
+
+FBugSplatSessionReplayRecorder::FBugSplatSessionReplayRecorder(const FBugSplatSessionReplayConfig& InConfig, const FString& InSdkVersion)
+	: Config(InConfig)
+	, DataOffset(BugSplatSessionReplay::DataOffset(InConfig.FrameCount))
+	, BufferSize(GetBufferSize(InConfig))
+{
+	using namespace BugSplatSessionReplay;
+
+	InitCrc32();
+
+	// Crash handlers read this memory raw at any time, so it is never moved or freed.
+	Buffer = static_cast<uint8*>(FMemory::Malloc(BufferSize, 4096));
+	FMemory::Memzero(Buffer, BufferSize);
+
+	FMemory::Memcpy(Buffer, "BSREPLAY", 8);
+	Put<uint16>(Buffer, 8, 1);
+	Put<uint16>(Buffer, 10, 0);
+	Put<uint32>(Buffer, 12, HeaderSize);
+	Put<uint32>(Buffer, 16, Config.FrameCount);
+	Put<uint32>(Buffer, 20, Config.SlotCapacity);
+	Put<uint32>(Buffer, 24, HeaderSize);
+	Put<uint32>(Buffer, 28, EntrySize);
+	Put<uint32>(Buffer, 32, DataOffset);
+	Put<uint32>(Buffer, 36, uint32(BufferSize));
+	Put<uint32>(Buffer, 40, 1);
+	Put<uint32>(Buffer, 44, Config.IntervalMs);
+	Put<uint16>(Buffer, 48, uint16(Config.MaxSize));
+	Put<uint16>(Buffer, 50, uint16(Config.MaxSize));
+	Put<uint32>(Buffer, 52, 0);
+	Put<int64>(Buffer, 56, ToUnixMicroseconds(FDateTime::UtcNow()));
+	FMemory::Memcpy(Buffer + 64, "unreal", 6);
+	const FTCHARToUTF8 Version(*InSdkVersion);
+	FMemory::Memcpy(Buffer + 80, Version.Get(), FMath::Min(Version.Length(), 15));
+	const FGuid SessionId = FApp::GetSessionId();
+	Put<uint32>(Buffer, 96, SessionId.A);
+	Put<uint32>(Buffer, 100, SessionId.B);
+	Put<uint32>(Buffer, 104, SessionId.C);
+	Put<uint32>(Buffer, 108, SessionId.D);
+	Put<uint32>(Buffer, 124, Crc32(Buffer, 124));
 }
 
 FBugSplatSessionReplayRecorder::~FBugSplatSessionReplayRecorder()
@@ -109,62 +197,16 @@ FBugSplatSessionReplayRecorder::~FBugSplatSessionReplayRecorder()
 	Stop();
 }
 
-FString FBugSplatSessionReplayRecorder::GetFrameFileName(int32 Index)
+bool FBugSplatSessionReplayRecorder::EnableFile(const FString& Path)
 {
-	return FString::Printf(TEXT("bugsplat-replay-%02d.jpg"), Index);
-}
-
-FString FBugSplatSessionReplayRecorder::GetManifestFileName()
-{
-	return TEXT("bugsplat-replay.json");
-}
-
-FString FBugSplatSessionReplayRecorder::GetFramePath(int32 Index) const
-{
-	return FPaths::Combine(Directory, GetFrameFileName(Index));
-}
-
-FString FBugSplatSessionReplayRecorder::GetManifestPath() const
-{
-	return FPaths::Combine(Directory, GetManifestFileName());
-}
-
-FString FBugSplatSessionReplayRecorder::ToAbsolutePath(const FString& Path) const
-{
-	return IFileManager::Get().ConvertToAbsolutePathForExternalAppForWrite(*Path);
-}
-
-FString FBugSplatSessionReplayRecorder::GetDirectory() const
-{
-	return ToAbsolutePath(Directory);
-}
-
-bool FBugSplatSessionReplayRecorder::Prepare()
-{
-	IFileManager& FileManager = IFileManager::Get();
-	if (!FileManager.MakeDirectory(*Directory, true))
+	FScopeLock Lock(&WriteLock);
+	TUniquePtr<IFileHandle> File(FPlatformFileManager::Get().GetPlatformFile().OpenWrite(*Path, false, false));
+	if (!File || !File->Write(Buffer, BufferSize))
 	{
 		return false;
 	}
-
-	TArray<FString> StaleFiles;
-	FileManager.FindFiles(StaleFiles, *FPaths::Combine(Directory, TEXT("bugsplat-replay*")), true, false);
-	for (const FString& StaleFile : StaleFiles)
-	{
-		FileManager.Delete(*FPaths::Combine(Directory, StaleFile), false, true, true);
-	}
-
-	// Some crash handlers only accept attachment paths that exist when they are registered.
-	for (int32 Index = 0; Index < Config.FrameCount; ++Index)
-	{
-		if (!WriteFileAtomic(GetFramePath(Index), nullptr, 0))
-		{
-			return false;
-		}
-	}
-
-	WriteManifest();
-	return FileManager.FileExists(*GetManifestPath());
+	FilePath = Path;
+	return true;
 }
 
 bool FBugSplatSessionReplayRecorder::Start()
@@ -195,7 +237,7 @@ bool FBugSplatSessionReplayRecorder::Start()
 		Config.IntervalMs / 1000.0f);
 	bRecording = true;
 
-	UE_LOG(LogBugSplatSessionReplay, Log, TEXT("Session replay recording to %s"), *GetDirectory());
+	UE_LOG(LogBugSplatSessionReplay, Log, TEXT("Session replay recording %d frames every %d ms"), Config.FrameCount, Config.IntervalMs);
 	return true;
 }
 
@@ -427,181 +469,87 @@ void FBugSplatSessionReplayRecorder::ProcessFrame(const uint8* Data, int32 RowPi
 		return;
 	}
 
-	const TArray64<uint8> Jpeg = ImageWrapper->GetCompressed(Config.JpegQuality);
-	if (Jpeg.Num() > 0 && !bStopping)
+	TArray64<uint8> Jpeg = ImageWrapper->GetCompressed(Config.JpegQuality);
+	if (Jpeg.Num() > Config.SlotCapacity && ImageWrapper->SetRaw(Pixels.GetData(), int64(Pixels.Num()) * sizeof(FColor), TargetSize.X, TargetSize.Y, ERGBFormat::BGRA, 8))
+	{
+		Jpeg = ImageWrapper->GetCompressed(FMath::Max(10, Config.JpegQuality / 2));
+	}
+
+	if (Jpeg.Num() > 0 && Jpeg.Num() <= Config.SlotCapacity && !bStopping)
 	{
 		StoreFrame(Jpeg, TargetSize, Timestamp);
 	}
 }
 
-void FBugSplatSessionReplayRecorder::StoreFrame(const TArray64<uint8>& Jpeg, FIntPoint InFrameSize, FDateTime Timestamp)
+void FBugSplatSessionReplayRecorder::StoreFrame(const TArray64<uint8>& Jpeg, FIntPoint FrameSize, FDateTime Timestamp)
 {
-	int32 Slot;
-	bool bOverwriting;
-	{
-		FScopeLock Lock(&SlotsLock);
-		Slot = NextSlot;
-		NextSlot = (NextSlot + 1) % Config.FrameCount;
-		bOverwriting = Slots[Slot].bValid;
-		Slots[Slot].bValid = false;
-	}
+	using namespace BugSplatSessionReplay;
 
-	// Drop the slot from the manifest before replacing its file so a crash in between never pairs the new image with the old timestamp.
-	if (bOverwriting)
-	{
-		WriteManifest();
-	}
-
-	if (IsCrashing() || !WriteFileAtomic(GetFramePath(Slot), Jpeg.GetData(), Jpeg.Num()))
-	{
-		return;
-	}
-
-	{
-		FScopeLock Lock(&SlotsLock);
-		Slots[Slot].bValid = true;
-		Slots[Slot].Sequence = NextSequence++;
-		Slots[Slot].Timestamp = Timestamp;
-		FrameSize = InFrameSize;
-	}
-
-	WriteManifest();
-}
-
-TArray<FString> FBugSplatSessionReplayRecorder::GetReplayFiles() const
-{
-	TArray<TPair<uint64, int32>> Ordered;
-	{
-		FScopeLock Lock(&SlotsLock);
-		for (int32 Index = 0; Index < Slots.Num(); ++Index)
-		{
-			if (Slots[Index].bValid)
-			{
-				Ordered.Emplace(Slots[Index].Sequence, Index);
-			}
-		}
-	}
-	Ordered.Sort([](const TPair<uint64, int32>& A, const TPair<uint64, int32>& B) { return A.Key < B.Key; });
-
-	TArray<FString> Files;
-	IFileManager& FileManager = IFileManager::Get();
-	for (const TPair<uint64, int32>& Entry : Ordered)
-	{
-		const FString Path = GetFramePath(Entry.Value);
-		if (FileManager.FileSize(*Path) > 0)
-		{
-			Files.Add(ToAbsolutePath(Path));
-		}
-	}
-
-	if (Files.Num() > 0 && FileManager.FileExists(*GetManifestPath()))
-	{
-		Files.Insert(ToAbsolutePath(GetManifestPath()), 0);
-	}
-	else
-	{
-		Files.Reset();
-	}
-	return Files;
-}
-
-TArray<FString> FBugSplatSessionReplayRecorder::GetReplayFilePaths() const
-{
-	TArray<FString> Paths;
-	Paths.Add(ToAbsolutePath(GetManifestPath()));
-	for (int32 Index = 0; Index < Config.FrameCount; ++Index)
-	{
-		Paths.Add(ToAbsolutePath(GetFramePath(Index)));
-	}
-	return Paths;
-}
-
-void FBugSplatSessionReplayRecorder::WriteManifest()
-{
-	// A crash handler may be copying the files; keep the manifest and frames from the same moment.
+	FScopeLock Lock(&WriteLock);
 	if (IsCrashing())
 	{
 		return;
 	}
 
-	struct FEntry
-	{
-		uint64 Sequence;
-		int32 Index;
-		FDateTime Timestamp;
-	};
+	const uint32 Length = uint32(Jpeg.Num());
+	const uint32 Slot = uint32((NextFrame - 1) % Config.FrameCount);
+	uint8* Entry = Buffer + HeaderSize + EntrySize * Slot;
+	uint8* Payload = Buffer + DataOffset + uint64(Slot) * Config.SlotCapacity;
+	volatile int32* Seq = reinterpret_cast<volatile int32*>(Entry);
+	const uint32 OldLength = FMath::Min(Get<uint32>(Entry, 4), uint32(Config.SlotCapacity));
 
-	TArray<FEntry> Entries;
-	FIntPoint Size;
+	FPlatformAtomics::InterlockedExchange(Seq, int32(NextFrame * 2 - 1));
+	FPlatformMisc::MemoryBarrier();
+
+	FMemory::Memcpy(Payload, Jpeg.GetData(), Length);
+	if (OldLength > Length)
 	{
-		FScopeLock Lock(&SlotsLock);
-		Size = FrameSize;
-		for (int32 Index = 0; Index < Slots.Num(); ++Index)
-		{
-			if (Slots[Index].bValid)
-			{
-				Entries.Add({ Slots[Index].Sequence, Index, Slots[Index].Timestamp });
-			}
-		}
+		FMemory::Memzero(Payload + Length, OldLength - Length);
 	}
-	Entries.Sort([](const FEntry& A, const FEntry& B) { return A.Sequence < B.Sequence; });
 
-	FString Json = FString::Printf(TEXT("{\"version\":1,\"sdk\":\"unreal\",\"intervalMs\":%d,\"width\":%d,\"height\":%d,\"frames\":["),
-		Config.IntervalMs, Size.X, Size.Y);
+	Put<uint32>(Entry, 4, Length);
+	Put<uint32>(Entry, 8, Crc32(Payload, Length));
+	Put<uint16>(Entry, 12, uint16(FrameSize.X));
+	Put<uint16>(Entry, 14, uint16(FrameSize.Y));
+	Put<int64>(Entry, 16, ToUnixMicroseconds(Timestamp));
 
-	bool bFirst = true;
-	IFileManager& FileManager = IFileManager::Get();
-	for (const FEntry& Entry : Entries)
+	FPlatformMisc::MemoryBarrier();
+	FPlatformAtomics::InterlockedExchange(Seq, int32(NextFrame * 2));
+	++NextFrame;
+
+	if (!FilePath.IsEmpty())
 	{
-		// A crash handler that moves attachments out on a non-fatal report leaves the slot empty.
-		if (FileManager.FileSize(*GetFramePath(Entry.Index)) <= 0)
-		{
-			continue;
-		}
-		Json += FString::Printf(TEXT("%s{\"file\":\"%s\",\"timestamp\":\"%s\"}"),
-			bFirst ? TEXT("") : TEXT(","), *GetFrameFileName(Entry.Index), *Entry.Timestamp.ToIso8601());
-		bFirst = false;
+		WriteFileSlot(Slot);
 	}
-	Json += TEXT("]}");
-
-	const FTCHARToUTF8 Utf8(*Json);
-	WriteFileAtomic(GetManifestPath(), reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
 }
 
-bool FBugSplatSessionReplayRecorder::WriteFileAtomic(const FString& Path, const uint8* Data, int64 Size) const
+void FBugSplatSessionReplayRecorder::WriteFileSlot(uint32 Slot)
 {
-	const FString TempPath = Path + TEXT(".tmp");
-	{
-		TUniquePtr<FArchive> Writer(IFileManager::Get().CreateFileWriter(*TempPath, FILEWRITE_Silent));
-		if (!Writer)
-		{
-			return false;
-		}
-		if (Size > 0)
-		{
-			Writer->Serialize(const_cast<uint8*>(Data), Size);
-		}
-		Writer->Close();
-		if (Writer->IsError())
-		{
-			return false;
-		}
-	}
+	using namespace BugSplatSessionReplay;
 
-#if PLATFORM_MICROSOFT
-	// MoveFileW fails when the target exists; a delete then move would leave a moment with no file for an out-of-process copier.
-	const FString From = FPaths::ConvertRelativePathToFull(TempPath).Replace(TEXT("/"), TEXT("\\"));
-	const FString To = FPaths::ConvertRelativePathToFull(Path).Replace(TEXT("/"), TEXT("\\"));
-	return ::MoveFileExW(*From, *To, MOVEFILE_REPLACE_EXISTING) != 0;
-#else
 	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
-	if (PlatformFile.MoveFile(*Path, *TempPath))
+
+	// A crash handler that moves the file into a non-fatal report leaves nothing to update in place.
+	if (PlatformFile.FileSize(*FilePath) != BufferSize)
 	{
-		return true;
+		TUniquePtr<IFileHandle> File(PlatformFile.OpenWrite(*FilePath, false, false));
+		if (File)
+		{
+			File->Write(Buffer, BufferSize);
+		}
+		return;
 	}
 
-	// Where the platform's rename can't replace an existing file.
-	PlatformFile.DeleteFile(*Path);
-	return PlatformFile.MoveFile(*Path, *TempPath);
-#endif
+	TUniquePtr<IFileHandle> File(PlatformFile.OpenWrite(*FilePath, true, false));
+	if (!File)
+	{
+		return;
+	}
+
+	const int64 PayloadOffset = int64(DataOffset) + int64(Slot) * Config.SlotCapacity;
+	const int64 EntryOffset = HeaderSize + EntrySize * Slot;
+	if (File->Seek(PayloadOffset) && File->Write(Buffer + PayloadOffset, Config.SlotCapacity) && File->Seek(EntryOffset))
+	{
+		File->Write(Buffer + EntryOffset, EntrySize);
+	}
 }

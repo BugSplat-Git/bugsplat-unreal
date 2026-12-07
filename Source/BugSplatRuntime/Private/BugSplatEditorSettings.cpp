@@ -17,6 +17,7 @@ UBugSplatEditorSettings::UBugSplatEditorSettings(const FObjectInitializer& Objec
 	bEnableSessionReplay = false;
 	SessionReplayIntervalMs = 1000;
 	SessionReplayFrameCount = 20;
+	SessionReplaySlotCapacityKiB = 96;
 	SessionReplayMaxSize = 640;
 	SessionReplayJpegQuality = 60;
 }

@@ -9,6 +9,7 @@
 #include "UObject/UObjectGlobals.h"
 #include "CoreMinimal.h"
 #include "HAL/FileManager.h"
+#include "HAL/PlatformFileManager.h"
 #include "Misc/Paths.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Runtime/Core/Public/GenericPlatform/GenericPlatformCrashContext.h"
@@ -343,34 +344,65 @@ UBugSplatEditorSettings* FBugSplatRuntimeModule::GetSettings() const
 
 void FBugSplatRuntimeModule::AddSessionReplayToCrashContext()
 {
-	SessionReplayFilePaths = FBugSplatSessionReplayModule::Get().GetReplayFilePaths();
-	if (SessionReplayFilePaths.Num() == 0)
+	FBugSplatSessionReplayModule& SessionReplay = FBugSplatSessionReplayModule::Get();
+	if (!SessionReplay.IsEnabled())
 	{
 		return;
 	}
 
-	// Files are moved into the report folder at crash time, so each report keeps its own run's frames.
 #if WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))
+	// The writer's buffer API appends its own extension, so the buffer is written out at crash time and moved in under its own name.
+	SessionReplayCrashPath = FPaths::Combine(SessionReplay.GetDirectory(), FBugSplatSessionReplayModule::GetReplayFileName());
 	SessionReplayCrashContextHandle = FGenericCrashContext::OnAdditionalCrashContextDelegate().AddLambda([this](FCrashContextExtendedWriter& Writer)
 	{
+		FBugSplatSessionReplayModule& Replay = FBugSplatSessionReplayModule::Get();
 		if (GIsCriticalError)
 		{
-			FBugSplatSessionReplayModule::Get().StopForCrash();
+			Replay.StopForCrash();
 		}
-		for (const FString& Path : SessionReplayFilePaths)
+
+		const void* Buffer = Replay.GetReplayBuffer();
+		if (!Buffer)
 		{
-			Writer.MoveFile(*Path);
+			return;
 		}
+
+		{
+			TUniquePtr<IFileHandle> File(IPlatformFile::GetPlatformPhysical().OpenWrite(*SessionReplayCrashPath));
+			if (!File || !File->Write(static_cast<const uint8*>(Buffer), Replay.GetReplayBufferSize()))
+			{
+				return;
+			}
+		}
+		Writer.MoveFile(*SessionReplayCrashPath);
 	});
 #elif PLATFORM_WINDOWS && ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 6
-	for (const FString& Path : SessionReplayFilePaths)
+	const FString Path = SessionReplay.EnableReplayFile();
+	if (!Path.IsEmpty())
 	{
 		FGenericCrashContext::AddFile(Path);
 	}
 #else
-	UE_LOG(LogBugsplat, Warning, TEXT("Session replay frames are recorded but this engine version can't add them to crash reports on this platform"));
+	UE_LOG(LogBugsplat, Warning, TEXT("Session replay is recorded but this engine version can't add it to crash reports on this platform"));
 #endif
 }
+
+#if PLATFORM_ANDROID
+// Receives the in-memory replay buffer. The bundled SDK can only attach files for now, so the buffer is mirrored to one file.
+static TArray<FString> GetSessionReplayAttachments(const void* Buffer, int64 Size)
+{
+	TArray<FString> Attachments;
+	if (Buffer && Size > 0)
+	{
+		const FString Path = FBugSplatSessionReplayModule::Get().EnableReplayFile();
+		if (!Path.IsEmpty())
+		{
+			Attachments.Add(Path);
+		}
+	}
+	return Attachments;
+}
+#endif
 
 void FBugSplatRuntimeModule::SetupCrashReportingIos()
 {
@@ -450,7 +482,8 @@ void FBugSplatRuntimeModule::SetupCrashReportingAndroid()
 
 	TArray<FString> Attachments;
 	Attachments.Add(LogFile);
-	Attachments.Append(FBugSplatSessionReplayModule::Get().GetReplayFilePaths());
+	FBugSplatSessionReplayModule& SessionReplay = FBugSplatSessionReplayModule::Get();
+	Attachments.Append(GetSessionReplayAttachments(SessionReplay.GetReplayBuffer(), SessionReplay.GetReplayBufferSize()));
 
 	jobjectArray AttachmentArray = Env->NewObjectArray(Attachments.Num(), Env->FindClass("java/lang/String"), nullptr);
 	for (int32 Index = 0; Index < Attachments.Num(); ++Index)

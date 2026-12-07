@@ -22,6 +22,7 @@ public class BugSplatSessionReplay : ModuleRules
 			{
 				"Slate",
 				"SlateCore",
+				"Projects",
 				"RHI",
 				"RenderCore",
 				"ImageWrapper"
