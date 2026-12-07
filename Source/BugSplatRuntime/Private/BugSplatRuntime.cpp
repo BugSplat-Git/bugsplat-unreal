@@ -369,8 +369,9 @@ void FBugSplatRuntimeModule::AddSessionReplayToCrashContext()
 			}
 			LastEnsureSessionReplaySeconds = Now;
 		}
-		else
+		else if (GIsCriticalError)
 		{
+			// Continuable reports such as stalls also reach this delegate, so only fatal errors stop the recorder; the recorder stops itself on system errors.
 			Replay.StopForCrash();
 		}
 
