@@ -30,6 +30,8 @@ private:
 	FDelegateHandle PostEngineInitHandle;
 	FDelegateHandle SessionReplayCrashContextHandle;
 	FString SessionReplayCrashPath;
+	bool bSessionReplayOnEnsures = false;
+	double LastEnsureSessionReplaySeconds = -1.0e9;
 
 	UBugSplatEditorSettings* BugSplatEditorSettings;
 };

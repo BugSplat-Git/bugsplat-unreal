@@ -46,7 +46,7 @@ public:
 	const void* GetBuffer() const { return Buffer; }
 	int64 GetBufferSize() const { return BufferSize; }
 
-	bool EnableFile(const FString& Path);
+	bool EnableFile(const FString& Path, float PreserveExistingSeconds);
 
 private:
 	bool Tick(float DeltaTime);
@@ -64,6 +64,7 @@ private:
 	void ProcessFrame(const uint8* Data, int32 RowPitchInPixels, FIntPoint SourceSize, EPixelFormat Format, FDateTime Timestamp);
 	void StoreFrame(const TArray64<uint8>& Jpeg, FIntPoint FrameSize, FDateTime Timestamp);
 	void WriteFileSlot(uint32 Slot);
+	bool WriteWholeFile(const FString& Path);
 
 	const FBugSplatSessionReplayConfig Config;
 	const uint32 DataOffset;
@@ -74,6 +75,7 @@ private:
 	FTSTicker::FDelegateHandle TickerHandle;
 	FDelegateHandle BackBufferHandle;
 	FDelegateHandle SystemErrorHandle;
+	FTSTicker::FDelegateHandle PreserveTickerHandle;
 
 	std::atomic<bool> bRecording{ false };
 	std::atomic<bool> bPaused{ false };

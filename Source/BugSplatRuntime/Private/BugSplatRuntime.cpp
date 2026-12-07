@@ -353,10 +353,23 @@ void FBugSplatRuntimeModule::AddSessionReplayToCrashContext()
 #if WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))
 	// The writer's buffer API appends its own extension, so the buffer is written out at crash time and moved in under its own name.
 	SessionReplayCrashPath = FPaths::Combine(SessionReplay.GetDirectory(), FBugSplatSessionReplayModule::GetReplayFileName());
+	bSessionReplayOnEnsures = BugSplatEditorSettings->bSessionReplayOnEnsures;
 	SessionReplayCrashContextHandle = FGenericCrashContext::OnAdditionalCrashContextDelegate().AddLambda([this](FCrashContextExtendedWriter& Writer)
 	{
 		FBugSplatSessionReplayModule& Replay = FBugSplatSessionReplayModule::Get();
-		if (GIsCriticalError)
+
+		// The context type isn't passed to this delegate; FDebug::IsEnsuring() is true only inside FDebug::EnsureFailed, which reports ensures synchronously.
+		const bool bEnsure = FDebug::IsEnsuring() && !GIsCriticalError;
+		if (bEnsure)
+		{
+			const double Now = FPlatformTime::Seconds();
+			if (!bSessionReplayOnEnsures || Now - LastEnsureSessionReplaySeconds < 30.0)
+			{
+				return;
+			}
+			LastEnsureSessionReplaySeconds = Now;
+		}
+		else
 		{
 			Replay.StopForCrash();
 		}
@@ -394,7 +407,8 @@ static TArray<FString> GetSessionReplayAttachments(const void* Buffer, int64 Siz
 	TArray<FString> Attachments;
 	if (Buffer && Size > 0)
 	{
-		const FString Path = FBugSplatSessionReplayModule::Get().EnableReplayFile();
+		// The SDK uploads the previous run's attachments from a background thread after launch, so leave that file alone for a while.
+		const FString Path = FBugSplatSessionReplayModule::Get().EnableReplayFile(5.0f);
 		if (!Path.IsEmpty())
 		{
 			Attachments.Add(Path);

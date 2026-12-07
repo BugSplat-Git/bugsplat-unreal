@@ -54,6 +54,10 @@ public:
 	bool bEnableSessionReplay;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Session Replay",
+		Meta = (DisplayName = "Include On Ensures", ToolTip = "Also add session replay to non-fatal ensure reports, at most once every 30 seconds. Writing the replay into a report briefly blocks the thread that hit the ensure. Unreal Engine 5.8 and newer.", EditCondition = "bEnableSessionReplay"))
+	bool bSessionReplayOnEnsures;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Session Replay",
 		Meta = (DisplayName = "Frame Interval (ms)", ToolTip = "Milliseconds between session replay frames", ClampMin = "100", UIMin = "100", EditCondition = "bEnableSessionReplay"))
 	int32 SessionReplayIntervalMs;
 

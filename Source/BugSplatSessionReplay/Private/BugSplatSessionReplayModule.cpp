@@ -181,19 +181,11 @@ bool FBugSplatSessionReplayModule::SetDirectory(const FString& InDirectory)
 		return false;
 	}
 
-	// Leftovers from an earlier run are not this session's frames.
-	TArray<FString> StaleFiles;
-	FileManager.FindFiles(StaleFiles, *FPaths::Combine(InDirectory, TEXT("bugsplat-replay*")), true, false);
-	for (const FString& StaleFile : StaleFiles)
-	{
-		FileManager.Delete(*FPaths::Combine(InDirectory, StaleFile), false, true, true);
-	}
-
 	Directory = InDirectory;
 	return true;
 }
 
-FString FBugSplatSessionReplayModule::EnableReplayFile()
+FString FBugSplatSessionReplayModule::EnableReplayFile(float PreserveExistingSeconds)
 {
 	if (!Recorder || Directory.IsEmpty())
 	{
@@ -201,7 +193,7 @@ FString FBugSplatSessionReplayModule::EnableReplayFile()
 	}
 
 	const FString Path = FPaths::Combine(Directory, GetReplayFileName());
-	if (!Recorder->EnableFile(Path))
+	if (!Recorder->EnableFile(Path, PreserveExistingSeconds))
 	{
 		UE_LOG(LogBugSplatSessionReplay, Log, TEXT("Session replay can't write %s"), *Path);
 		return FString();

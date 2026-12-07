@@ -15,6 +15,7 @@ UBugSplatEditorSettings::UBugSplatEditorSettings(const FObjectInitializer& Objec
 	bEnableCrashReportingIos = true;
 	bEnableCrashReportingAndroid = true;
 	bEnableSessionReplay = false;
+	bSessionReplayOnEnsures = false;
 	SessionReplayIntervalMs = 1000;
 	SessionReplayFrameCount = 20;
 	SessionReplaySlotCapacityKiB = 96;

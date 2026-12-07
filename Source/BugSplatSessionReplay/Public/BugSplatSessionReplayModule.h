@@ -53,8 +53,12 @@ public:
 	 * For crash handlers that can only attach files: keep one copy of the buffer on disk, named
 	 * GetReplayFileName(), updated in place after every frame. Returns its absolute path, or an empty
 	 * string when disabled or the file can't be written.
+	 *
+	 * With PreserveExistingSeconds > 0, a file left by the previous run is not touched for that long, for
+	 * crash reporters that upload the previous run's attachments after the next launch; until then a crash
+	 * in this run carries the previous run's file.
 	 */
-	FString EnableReplayFile();
+	FString EnableReplayFile(float PreserveExistingSeconds = 0.0f);
 
 private:
 	void OnPostEngineInit();

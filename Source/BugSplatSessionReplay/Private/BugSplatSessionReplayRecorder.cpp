@@ -194,12 +194,39 @@ FBugSplatSessionReplayRecorder::FBugSplatSessionReplayRecorder(const FBugSplatSe
 
 FBugSplatSessionReplayRecorder::~FBugSplatSessionReplayRecorder()
 {
+	if (PreserveTickerHandle.IsValid())
+	{
+		FTSTicker::GetCoreTicker().RemoveTicker(PreserveTickerHandle);
+	}
 	Stop();
 }
 
-bool FBugSplatSessionReplayRecorder::EnableFile(const FString& Path)
+bool FBugSplatSessionReplayRecorder::EnableFile(const FString& Path, float PreserveExistingSeconds)
+{
+	if (PreserveExistingSeconds > 0.0f && FPlatformFileManager::Get().GetPlatformFile().FileExists(*Path))
+	{
+		PreserveTickerHandle = FTSTicker::GetCoreTicker().AddTicker(
+			FTickerDelegate::CreateLambda([this, Path](float)
+			{
+				PreserveTickerHandle.Reset();
+				WriteWholeFile(Path);
+				return false;
+			}),
+			PreserveExistingSeconds);
+		return true;
+	}
+
+	return WriteWholeFile(Path);
+}
+
+bool FBugSplatSessionReplayRecorder::WriteWholeFile(const FString& Path)
 {
 	FScopeLock Lock(&WriteLock);
+	if (IsCrashing())
+	{
+		return false;
+	}
+
 	TUniquePtr<IFileHandle> File(FPlatformFileManager::Get().GetPlatformFile().OpenWrite(*Path, false, false));
 	if (!File || !File->Write(Buffer, BufferSize))
 	{
