@@ -2,9 +2,9 @@
 
 using UnrealBuildTool;
 
-public class BugSplatSessionReplay : ModuleRules
+public class BugSplatReplay : ModuleRules
 {
-	public BugSplatSessionReplay(ReadOnlyTargetRules Target) : base(Target)
+	public BugSplatReplay(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;
 

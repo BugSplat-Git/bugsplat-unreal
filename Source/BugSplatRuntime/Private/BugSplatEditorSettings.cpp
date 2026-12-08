@@ -14,13 +14,13 @@ UBugSplatEditorSettings::UBugSplatEditorSettings(const FObjectInitializer& Objec
 	bUploadDebugSymbols = false;
 	bEnableCrashReportingIos = true;
 	bEnableCrashReportingAndroid = true;
-	bEnableSessionReplay = false;
-	bSessionReplayOnEnsures = false;
-	SessionReplayIntervalMs = 1000;
-	SessionReplayFrameCount = 20;
-	SessionReplaySlotCapacityKiB = 96;
-	SessionReplayMaxSize = 640;
-	SessionReplayJpegQuality = 60;
+	bEnableReplay = false;
+	bReplayOnEnsures = false;
+	ReplayIntervalMs = 1000;
+	ReplayFrameCount = 20;
+	ReplaySlotCapacityKiB = 96;
+	ReplayMaxSize = 640;
+	ReplayJpegQuality = 60;
 }
 
 bool UBugSplatEditorSettings::HasValidCrashReporterSettings() const

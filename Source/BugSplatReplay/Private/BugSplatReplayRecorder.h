@@ -16,9 +16,9 @@ class FRHIGPUTextureReadback;
 class IImageWrapperModule;
 class ISlateViewportProvider;
 
-DECLARE_LOG_CATEGORY_EXTERN(LogBugSplatSessionReplay, Log, All);
+DECLARE_LOG_CATEGORY_EXTERN(LogBugSplatReplay, Log, All);
 
-struct FBugSplatSessionReplayConfig
+struct FBugSplatReplayConfig
 {
 	int32 IntervalMs = 1000;
 	int32 FrameCount = 20;
@@ -27,13 +27,13 @@ struct FBugSplatSessionReplayConfig
 	int32 JpegQuality = 60;
 };
 
-class FBugSplatSessionReplayRecorder
+class FBugSplatReplayRecorder
 {
 public:
-	FBugSplatSessionReplayRecorder(const FBugSplatSessionReplayConfig& InConfig, const FString& InSdkVersion);
-	~FBugSplatSessionReplayRecorder();
+	FBugSplatReplayRecorder(const FBugSplatReplayConfig& InConfig, const FString& InSdkVersion);
+	~FBugSplatReplayRecorder();
 
-	static int64 GetBufferSize(const FBugSplatSessionReplayConfig& InConfig);
+	static int64 GetBufferSize(const FBugSplatReplayConfig& InConfig);
 
 	bool Start();
 	void Stop();
@@ -66,7 +66,7 @@ private:
 	void WriteFileSlot(uint32 Slot);
 	bool WriteWholeFile(const FString& Path);
 
-	const FBugSplatSessionReplayConfig Config;
+	const FBugSplatReplayConfig Config;
 	const uint32 DataOffset;
 	const int64 BufferSize;
 	uint8* Buffer = nullptr;

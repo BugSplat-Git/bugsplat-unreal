@@ -50,7 +50,7 @@ public class BugSplatRuntime : ModuleRules
 				"Projects",
 				"Json",
 				"HTTP",
-				"BugSplatSessionReplay"
+				"BugSplatReplay"
 				// ... add private dependencies that you statically link with here ...
 			}
 			);

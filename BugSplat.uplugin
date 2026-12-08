@@ -21,7 +21,7 @@
             "LoadingPhase": "Default"
         },
         {
-            "Name": "BugSplatSessionReplay",
+            "Name": "BugSplatReplay",
             "Type": "Runtime",
             "LoadingPhase": "Default"
         },

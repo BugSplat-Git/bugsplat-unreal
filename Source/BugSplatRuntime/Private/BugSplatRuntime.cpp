@@ -2,7 +2,7 @@
 
 #include "BugSplatRuntime.h"
 #include "BugSplatEditorSettings.h"
-#include "BugSplatSessionReplayModule.h"
+#include "BugSplatReplayModule.h"
 
 #include "Developer/Settings/Public/ISettingsModule.h"
 #include "UObject/Package.h"
@@ -293,7 +293,7 @@ void FBugSplatRuntimeModule::StartupModule()
 	}
 
 #if !PLATFORM_IOS && !PLATFORM_ANDROID
-	PostEngineInitHandle = BugSplatOnPostEngineInit().AddRaw(this, &FBugSplatRuntimeModule::AddSessionReplayToCrashContext);
+	PostEngineInitHandle = BugSplatOnPostEngineInit().AddRaw(this, &FBugSplatRuntimeModule::AddReplayToCrashContext);
 #endif
 
 #if PLATFORM_IOS
@@ -313,7 +313,7 @@ void FBugSplatRuntimeModule::ShutdownModule()
 {
 	BugSplatOnPostEngineInit().Remove(PostEngineInitHandle);
 #if WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))
-	FGenericCrashContext::OnAdditionalCrashContextDelegate().Remove(SessionReplayCrashContextHandle);
+	FGenericCrashContext::OnAdditionalCrashContextDelegate().Remove(ReplayCrashContextHandle);
 #endif
 
 	if (ISettingsModule* SettingsModule = FModuleManager::GetModulePtr<ISettingsModule>("Settings"))
@@ -342,32 +342,32 @@ UBugSplatEditorSettings* FBugSplatRuntimeModule::GetSettings() const
 	return BugSplatEditorSettings;
 }
 
-void FBugSplatRuntimeModule::AddSessionReplayToCrashContext()
+void FBugSplatRuntimeModule::AddReplayToCrashContext()
 {
-	FBugSplatSessionReplayModule& SessionReplay = FBugSplatSessionReplayModule::Get();
-	if (!SessionReplay.IsEnabled())
+	FBugSplatReplayModule& ReplayModule = FBugSplatReplayModule::Get();
+	if (!ReplayModule.IsEnabled())
 	{
 		return;
 	}
 
 #if WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))
 	// The writer's buffer API appends its own extension, so the buffer is written out at crash time and moved in under its own name.
-	SessionReplayCrashPath = FPaths::Combine(SessionReplay.GetDirectory(), FBugSplatSessionReplayModule::GetReplayFileName());
-	bSessionReplayOnEnsures = BugSplatEditorSettings->bSessionReplayOnEnsures;
-	SessionReplayCrashContextHandle = FGenericCrashContext::OnAdditionalCrashContextDelegate().AddLambda([this](FCrashContextExtendedWriter& Writer)
+	ReplayCrashPath = FPaths::Combine(ReplayModule.GetDirectory(), FBugSplatReplayModule::GetReplayFileName());
+	bReplayOnEnsures = BugSplatEditorSettings->bReplayOnEnsures;
+	ReplayCrashContextHandle = FGenericCrashContext::OnAdditionalCrashContextDelegate().AddLambda([this](FCrashContextExtendedWriter& Writer)
 	{
-		FBugSplatSessionReplayModule& Replay = FBugSplatSessionReplayModule::Get();
+		FBugSplatReplayModule& Replay = FBugSplatReplayModule::Get();
 
 		// The context type isn't passed to this delegate; FDebug::IsEnsuring() is true only inside FDebug::EnsureFailed, which reports ensures synchronously.
 		const bool bEnsure = FDebug::IsEnsuring() && !GIsCriticalError;
 		if (bEnsure)
 		{
 			const double Now = FPlatformTime::Seconds();
-			if (!bSessionReplayOnEnsures || Now - LastEnsureSessionReplaySeconds < 30.0)
+			if (!bReplayOnEnsures || Now - LastEnsureReplaySeconds < 30.0)
 			{
 				return;
 			}
-			LastEnsureSessionReplaySeconds = Now;
+			LastEnsureReplaySeconds = Now;
 		}
 		else if (GIsCriticalError)
 		{
@@ -382,34 +382,34 @@ void FBugSplatRuntimeModule::AddSessionReplayToCrashContext()
 		}
 
 		{
-			TUniquePtr<IFileHandle> File(IPlatformFile::GetPlatformPhysical().OpenWrite(*SessionReplayCrashPath));
+			TUniquePtr<IFileHandle> File(IPlatformFile::GetPlatformPhysical().OpenWrite(*ReplayCrashPath));
 			if (!File || !File->Write(static_cast<const uint8*>(Buffer), Replay.GetReplayBufferSize()))
 			{
 				return;
 			}
 		}
-		Writer.MoveFile(*SessionReplayCrashPath);
+		Writer.MoveFile(*ReplayCrashPath);
 	});
 #elif PLATFORM_WINDOWS && ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 6
-	const FString Path = SessionReplay.EnableReplayFile();
+	const FString Path = ReplayModule.EnableReplayFile();
 	if (!Path.IsEmpty())
 	{
 		FGenericCrashContext::AddFile(Path);
 	}
 #else
-	UE_LOG(LogBugsplat, Warning, TEXT("Session replay is recorded but this engine version can't add it to crash reports on this platform"));
+	UE_LOG(LogBugsplat, Warning, TEXT("Replay is recorded but this engine version can't add it to crash reports on this platform"));
 #endif
 }
 
 #if PLATFORM_ANDROID
 // Receives the in-memory replay buffer. The bundled SDK can only attach files for now, so the buffer is mirrored to one file.
-static TArray<FString> GetSessionReplayAttachments(const void* Buffer, int64 Size)
+static TArray<FString> GetReplayAttachments(const void* Buffer, int64 Size)
 {
 	TArray<FString> Attachments;
 	if (Buffer && Size > 0)
 	{
 		// The SDK uploads the previous run's attachments from a background thread after launch, so leave that file alone for a while.
-		const FString Path = FBugSplatSessionReplayModule::Get().EnableReplayFile(5.0f);
+		const FString Path = FBugSplatReplayModule::Get().EnableReplayFile(5.0f);
 		if (!Path.IsEmpty())
 		{
 			Attachments.Add(Path);
@@ -497,8 +497,8 @@ void FBugSplatRuntimeModule::SetupCrashReportingAndroid()
 
 	TArray<FString> Attachments;
 	Attachments.Add(LogFile);
-	FBugSplatSessionReplayModule& SessionReplay = FBugSplatSessionReplayModule::Get();
-	Attachments.Append(GetSessionReplayAttachments(SessionReplay.GetReplayBuffer(), SessionReplay.GetReplayBufferSize()));
+	FBugSplatReplayModule& ReplayModule = FBugSplatReplayModule::Get();
+	Attachments.Append(GetReplayAttachments(ReplayModule.GetReplayBuffer(), ReplayModule.GetReplayBufferSize()));
 
 	jobjectArray AttachmentArray = Env->NewObjectArray(Attachments.Num(), Env->FindClass("java/lang/String"), nullptr);
 	for (int32 Index = 0; Index < Attachments.Num(); ++Index)
