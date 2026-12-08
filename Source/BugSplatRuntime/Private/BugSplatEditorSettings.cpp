@@ -21,6 +21,18 @@ UBugSplatEditorSettings::UBugSplatEditorSettings(const FObjectInitializer& Objec
 	ReplaySlotCapacityKiB = 96;
 	ReplayMaxSize = 640;
 	ReplayJpegQuality = 60;
+	bEnableBreadcrumbs = true;
+	bBreadcrumbsOnEnsures = true;
+	bBreadcrumbsNavigation = true;
+	bBreadcrumbsLifecycle = true;
+	bBreadcrumbsMemory = true;
+	bBreadcrumbsPerformance = true;
+	BreadcrumbsLongFrameMs = 500;
+	bBreadcrumbsNetwork = true;
+	bBreadcrumbsEnsures = true;
+	bBreadcrumbsConsoleCommands = false;
+	bBreadcrumbsLog = true;
+	BreadcrumbsLogLevel = EBugSplatBreadcrumbLevel::Warning;
 }
 
 bool UBugSplatEditorSettings::HasValidCrashReporterSettings() const

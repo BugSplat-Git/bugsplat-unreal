@@ -25,7 +25,8 @@ public class BugSplatReplay : ModuleRules
 				"Projects",
 				"RHI",
 				"RenderCore",
-				"ImageWrapper"
+				"ImageWrapper",
+				"BugSplatBreadcrumbs"
 			}
 			);
 	}

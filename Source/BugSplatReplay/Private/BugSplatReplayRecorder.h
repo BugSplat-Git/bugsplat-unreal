@@ -61,8 +61,8 @@ private:
 	void OnBackBufferReadyToPresent(SWindow& Window, const FTexture2DRHIRef& BackBuffer);
 #endif
 	void Capture_RenderThread(SWindow& Window, FRHITexture* BackBuffer);
-	void ProcessFrame(const uint8* Data, int32 RowPitchInPixels, FIntPoint SourceSize, EPixelFormat Format, FDateTime Timestamp);
-	void StoreFrame(const TArray64<uint8>& Jpeg, FIntPoint FrameSize, FDateTime Timestamp);
+	void ProcessFrame(const uint8* Data, int32 RowPitchInPixels, FIntPoint SourceSize, EPixelFormat Format, int64 Timestamp);
+	void StoreFrame(const TArray64<uint8>& Jpeg, FIntPoint FrameSize, int64 Timestamp);
 	void WriteFileSlot(uint32 Slot);
 	bool WriteWholeFile(const FString& Path);
 
@@ -91,7 +91,7 @@ private:
 	FRHIGPUTextureReadback* Readback_RenderThread = nullptr;
 	FIntPoint ReadbackSize_RenderThread = FIntPoint::ZeroValue;
 	EPixelFormat ReadbackFormat_RenderThread = PF_Unknown;
-	FDateTime CopyTimestamp_RenderThread;
+	int64 CopyTimestamp_RenderThread = 0;
 	bool bLoggedUnsupportedFormat_RenderThread = false;
 	bool bLoggedHDR_RenderThread = false;
 

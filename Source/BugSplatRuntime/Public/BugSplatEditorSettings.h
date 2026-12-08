@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "BugSplatBreadcrumbs.h"
 #include "BugSplatEditorSettings.generated.h"
 
 UCLASS(Config = Engine, defaultconfig)
@@ -76,4 +77,52 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Replay",
 		Meta = (DisplayName = "JPEG Quality", ToolTip = "JPEG quality of replay frames", ClampMin = "1", ClampMax = "100", UIMin = "1", UIMax = "100", EditCondition = "bEnableReplay"))
 	int32 ReplayJpegQuality;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs",
+		Meta = (DisplayName = "Enable Breadcrumbs", ToolTip = "Keep the latest breadcrumbs and log lines in memory and add them to crash reports as one bugsplat-breadcrumbs.bsb attachment. Nothing is uploaded unless a crash report is sent. Independent of replay."))
+	bool bEnableBreadcrumbs;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs",
+		Meta = (DisplayName = "Include On Ensures", ToolTip = "Also add breadcrumbs to non-fatal ensure reports, at most once every 30 seconds. Unreal Engine 5.8 and newer.", EditCondition = "bEnableBreadcrumbs"))
+	bool bBreadcrumbsOnEnsures;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs",
+		Meta = (DisplayName = "Map Changes", ToolTip = "Add a breadcrumb when a map starts and finishes loading, a streaming level is added or removed, or the game state class changes", EditCondition = "bEnableBreadcrumbs"))
+	bool bBreadcrumbsNavigation;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs",
+		Meta = (DisplayName = "Application Lifecycle", ToolTip = "Add a breadcrumb when the application is activated, deactivated, or enters the background or foreground", EditCondition = "bEnableBreadcrumbs"))
+	bool bBreadcrumbsLifecycle;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs",
+		Meta = (DisplayName = "Memory Warnings", ToolTip = "Add a breadcrumb when the operating system warns that memory is low (iOS and Android)", EditCondition = "bEnableBreadcrumbs"))
+	bool bBreadcrumbsMemory;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs",
+		Meta = (DisplayName = "Long Frames", ToolTip = "Add a breadcrumb when a frame takes longer than Long Frame Threshold, at most once every 10 seconds", EditCondition = "bEnableBreadcrumbs"))
+	bool bBreadcrumbsPerformance;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs",
+		Meta = (DisplayName = "Long Frame Threshold (ms)", ToolTip = "Frames longer than this add a Long Frames breadcrumb", ClampMin = "50", UIMin = "50", EditCondition = "bEnableBreadcrumbs && bBreadcrumbsPerformance"))
+	int32 BreadcrumbsLongFrameMs;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs",
+		Meta = (DisplayName = "Network Failures", ToolTip = "Add a breadcrumb for network and travel failures", EditCondition = "bEnableBreadcrumbs"))
+	bool bBreadcrumbsNetwork;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs",
+		Meta = (DisplayName = "Ensures", ToolTip = "Add a breadcrumb for every failed ensure", EditCondition = "bEnableBreadcrumbs"))
+	bool bBreadcrumbsEnsures;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs",
+		Meta = (DisplayName = "Console Commands", ToolTip = "Add a breadcrumb for each command entered in the in-game console. Commands can contain personal data, so this is off by default.", EditCondition = "bEnableBreadcrumbs"))
+	bool bBreadcrumbsConsoleCommands;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs",
+		Meta = (DisplayName = "Log Lines", ToolTip = "Keep recent log lines at or above Minimum Log Level. A line repeated back to back is kept once with a repeat count.", EditCondition = "bEnableBreadcrumbs"))
+	bool bBreadcrumbsLog;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs",
+		Meta = (DisplayName = "Minimum Log Level", ToolTip = "Least severe log lines kept. Info keeps Display and Log lines, Debug also keeps Verbose ones.", EditCondition = "bEnableBreadcrumbs && bBreadcrumbsLog"))
+	EBugSplatBreadcrumbLevel BreadcrumbsLogLevel;
 };
