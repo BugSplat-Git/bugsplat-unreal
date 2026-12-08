@@ -6,6 +6,7 @@
 #include <Runtime/Core/Public/Misc/EngineVersionComparison.h>
 
 #include "BugSplatEditorSettings.h"
+#include "BugSplatHostOverride.h"
 #include "BugSplatRuntime.h"
 
 FBugSplatCrashReportClient::FBugSplatCrashReportClient()
@@ -15,15 +16,9 @@ FBugSplatCrashReportClient::FBugSplatCrashReportClient()
 
 FString FBugSplatCrashReportClient::CreateBugSplatEndpointUrl(FString Database, FString App, FString Version)
 {
-	FStringFormatOrderedArguments args;
-
-	FString Space = " ";
-	FString EncodedSpace = "%20";
-	args.Add(Database);
-	args.Add(App.Replace(*Space, *EncodedSpace));
-	args.Add(Version.Replace(*Space, *EncodedSpace));
-
-	return *FString::Format(*BUGSPLAT_ENDPOINT_URL_FORMAT, args);
+	// The ini written here ships with the game, so it always gets the default host. BUGSPLAT_HOST
+	// is applied by the game itself at run time (FBugSplatRuntimeModule), never baked in here.
+	return FBugSplatHostOverride::CreateEndpointUrl(FBugSplatHostOverride::GetDefaultBaseUrl(Database), App, Version);
 }
 
 void FBugSplatCrashReportClient::UpdateCrashReportClientIni(FString Database, FString App, FString Version, FString DefaultEngineIniFilePath)

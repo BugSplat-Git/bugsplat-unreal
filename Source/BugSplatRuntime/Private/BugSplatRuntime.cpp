@@ -2,6 +2,7 @@
 
 #include "BugSplatRuntime.h"
 #include "BugSplatEditorSettings.h"
+#include "BugSplatHostOverride.h"
 
 #include "Developer/Settings/Public/ISettingsModule.h"
 #include "UObject/Package.h"
@@ -280,6 +281,8 @@ void FBugSplatRuntimeModule::StartupModule()
 			BugSplatEditorSettings);
 	}
 
+	ApplyCrashReportClientHostOverride();
+
 #if PLATFORM_IOS
 	if (BugSplatEditorSettings->bEnableCrashReportingIos)
 		SetupCrashReportingIos();
@@ -309,6 +312,59 @@ void FBugSplatRuntimeModule::ShutdownModule()
 	{
 		BugSplatEditorSettings = nullptr;
 	}
+}
+
+void FBugSplatRuntimeModule::ApplyCrashReportClientHostOverride()
+{
+#if PLATFORM_WINDOWS || PLATFORM_MAC || PLATFORM_LINUX
+	// Desktop crashes are uploaded by CrashReportClient, a separate process that takes its
+	// DataRouterUrl from its own ini. The engine also writes this session's [CrashReportClient]
+	// config to GetCrashConfigFilePath(), copies that file into every crash report folder, and
+	// CrashReportClient applies it on top of its own ini (FCrashReportCoreConfig::SetProjectConfigOverrides).
+	// Writing DataRouterUrl there redirects this process's crashes at crash time, with no
+	// change to the packaged CrashReportClient ini.
+	const FString OverrideValue = FBugSplatHostOverride::ReadOverrideFromEnvironment();
+	if (OverrideValue.IsEmpty())
+	{
+		return;
+	}
+
+	const FString BaseUrl = FBugSplatHostOverride::SanitizeOverride(OverrideValue);
+	if (BaseUrl.IsEmpty())
+	{
+		UE_LOG(LogBugsplat, Warning, TEXT("Ignoring %s=%s: it must be http[s]://host[:port] with a bugsplat.com host"), FBugSplatHostOverride::EnvironmentVariableName, *OverrideValue);
+		return;
+	}
+
+	if (!BugSplatEditorSettings->HasValidCrashReporterSettings())
+	{
+		UE_LOG(LogBugsplat, Warning, TEXT("Ignoring %s: BugSplat Database, Application and Version are not configured"), FBugSplatHostOverride::EnvironmentVariableName);
+		return;
+	}
+
+	const FString DataRouterUrl = FBugSplatHostOverride::CreateEndpointUrl(
+		BaseUrl,
+		BugSplatEditorSettings->BugSplatApp,
+		BugSplatEditorSettings->BugSplatVersion);
+
+	// Keep anything the engine already wrote there (the game's own [CrashReportClient] section).
+	const FString CrashConfigFilePath = FGenericCrashContext::GetCrashConfigFilePath();
+	FConfigFile CrashConfigFile;
+	if (FPaths::FileExists(CrashConfigFilePath))
+	{
+		CrashConfigFile.Read(CrashConfigFilePath);
+	}
+	CrashConfigFile.SetString(TEXT("CrashReportClient"), TEXT("DataRouterUrl"), *DataRouterUrl);
+
+	if (CrashConfigFile.Write(CrashConfigFilePath))
+	{
+		UE_LOG(LogBugsplat, Log, TEXT("%s is set: crash reports will be posted to %s"), FBugSplatHostOverride::EnvironmentVariableName, *DataRouterUrl);
+	}
+	else
+	{
+		UE_LOG(LogBugsplat, Warning, TEXT("Could not write %s; %s is not applied"), *CrashConfigFilePath, FBugSplatHostOverride::EnvironmentVariableName);
+	}
+#endif
 }
 
 FBugSplatRuntimeModule& FBugSplatRuntimeModule::Get()
