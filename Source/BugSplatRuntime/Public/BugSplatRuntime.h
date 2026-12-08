@@ -25,6 +25,7 @@ public:
 private:
 	void SetupCrashReportingIos();
 	void SetupCrashReportingAndroid();
+	void ApplyCrashReportClientHostOverride();
 
 	UBugSplatEditorSettings* BugSplatEditorSettings;
 };
