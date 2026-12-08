@@ -419,6 +419,30 @@ namespace BugSplatBreadcrumbs
 		State().bEnabled = bEnabled;
 	}
 
+	static thread_local bool bInBeforeAdd = false;
+
+	static void Filter(uint32 Lane, FStringView Message, FStringView Category, EBugSplatBreadcrumbLevel Level, const TMap<FString, FString>* Data)
+	{
+		FBugSplatBreadcrumb Entry;
+		Entry.Message = FString(Message);
+		Entry.Category = FString(Category);
+		Entry.Level = Level;
+		Entry.bIsLogLine = Lane == LogLane;
+		if (Data)
+		{
+			Entry.Data = *Data;
+		}
+
+		bInBeforeAdd = true;
+		const bool bKeep = FBugSplatBreadcrumbs::OnBeforeAdd.Execute(Entry);
+		bInBeforeAdd = false;
+
+		if (bKeep)
+		{
+			Write(Lane, Entry.Level, Entry.Category, Entry.Message, &Entry.Data);
+		}
+	}
+
 	void AddBreadcrumb(FStringView Message, FStringView Category, EBugSplatBreadcrumbLevel Level, const TMap<FString, FString>* Data)
 	{
 		if (!State().bEnabled.load(std::memory_order_relaxed))
@@ -426,26 +450,9 @@ namespace BugSplatBreadcrumbs
 			return;
 		}
 
-		static thread_local bool bInBeforeAdd = false;
 		if (!bInBeforeAdd && FBugSplatBreadcrumbs::OnBeforeAdd.IsBound())
 		{
-			FBugSplatBreadcrumb Breadcrumb;
-			Breadcrumb.Message = FString(Message);
-			Breadcrumb.Category = FString(Category);
-			Breadcrumb.Level = Level;
-			if (Data)
-			{
-				Breadcrumb.Data = *Data;
-			}
-
-			bInBeforeAdd = true;
-			const bool bKeep = FBugSplatBreadcrumbs::OnBeforeAdd.Execute(Breadcrumb);
-			bInBeforeAdd = false;
-
-			if (bKeep)
-			{
-				Write(BreadcrumbLane, Breadcrumb.Level, Breadcrumb.Category, Breadcrumb.Message, &Breadcrumb.Data);
-			}
+			Filter(BreadcrumbLane, Message, Category, Level, Data);
 			return;
 		}
 
@@ -458,7 +465,14 @@ namespace BugSplatBreadcrumbs
 		{
 			return;
 		}
+
 		FNameBuilder CategoryText(Category);
+		if (!bInBeforeAdd && FBugSplatBreadcrumbs::OnBeforeAdd.IsBound())
+		{
+			Filter(LogLane, FStringView(Message), CategoryText.ToView(), Level, nullptr);
+			return;
+		}
+
 		Write(LogLane, Level, CategoryText.ToView(), FStringView(Message), nullptr);
 	}
 
@@ -485,6 +499,12 @@ const TCHAR* FBugSplatBreadcrumbs::GetFileName()
 bool FBugSplatBreadcrumbs::IsEnabled()
 {
 	return BugSplatBreadcrumbs::State().bEnabled;
+}
+
+bool FBugSplatBreadcrumbs::HasEntries()
+{
+	const BugSplatBreadcrumbs::FState& S = BugSplatBreadcrumbs::State();
+	return S.LastWritten(BugSplatBreadcrumbs::BreadcrumbLane) > 0 || S.LastWritten(BugSplatBreadcrumbs::LogLane) > 0;
 }
 
 const void* FBugSplatBreadcrumbs::GetBuffer()

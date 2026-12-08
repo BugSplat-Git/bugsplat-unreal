@@ -22,6 +22,9 @@ struct FBugSplatBreadcrumb
 	FString Category;
 	EBugSplatBreadcrumbLevel Level = EBugSplatBreadcrumbLevel::Info;
 	TMap<FString, FString> Data;
+
+	/** True for a captured log line, whose Category is the log category. */
+	bool bIsLogLine = false;
 };
 
 /** Return false to drop the breadcrumb. The breadcrumb can be changed in place. */
@@ -41,8 +44,15 @@ public:
 	 */
 	static void Add(const FString& Message, const FString& Category = TEXT("default"), EBugSplatBreadcrumbLevel Level = EBugSplatBreadcrumbLevel::Info, const TMap<FString, FString>& Data = {});
 
-	/** Called for every breadcrumb, including automatic ones, on the thread that adds it. Bind it once, early. Log lines don't pass through it. */
+	/**
+	 * Called for every breadcrumb, including automatic ones, and for every captured log line, on the thread that
+	 * adds it. Log lines come from any thread that logs, so the handler must be thread-safe, and it must not
+	 * block. Bind it once, early. Return false to drop the entry.
+	 */
 	static FBugSplatBeforeAddBreadcrumb OnBeforeAdd;
+
+	/** True once anything has been added. */
+	static bool HasEntries();
 
 	/** File name the buffer must have in a crash report. */
 	static const TCHAR* GetFileName();

@@ -400,7 +400,7 @@ void FBugSplatRuntimeModule::AddAttachmentsToCrashContext()
 		// The context type isn't passed to this delegate; FDebug::IsEnsuring() is true only inside FDebug::EnsureFailed, which reports ensures synchronously.
 		const bool bEnsure = FDebug::IsEnsuring() && !GIsCriticalError;
 
-		if (!bEnsure || ShouldAttachToEnsure(bBreadcrumbsOnEnsures, LastEnsureBreadcrumbsSeconds))
+		if (FBugSplatBreadcrumbs::HasEntries() && (!bEnsure || ShouldAttachToEnsure(bBreadcrumbsOnEnsures, LastEnsureBreadcrumbsSeconds)))
 		{
 			MoveIntoCrashReport(Writer, BreadcrumbsCrashPath, FBugSplatBreadcrumbs::GetBuffer(), FBugSplatBreadcrumbs::GetBufferSize());
 		}
