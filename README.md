@@ -305,6 +305,36 @@ UBugSplatAttributes::SetAttribute(TEXT("userId"), TEXT("12345"));
 
 BugSplat can provide instructions for implementing Unreal crash reporting on Xbox and PlayStation. Please email us at [support@bugsplat.com](mailto:support@bugsplat.com) for more info.
 
+### Replay
+
+Replay attaches the last few seconds of screenshots to each crash report so you can see what was on screen before the crash. It is off by default. While the game runs, the plugin keeps a small ring of low frame rate JPEG screenshots in memory; nothing is uploaded unless a crash report is sent.
+
+To turn it on, select `Enable Replay` in the `Replay` section of the BugSplat project settings. The defaults keep 20 frames, one per second, scaled so the long edge is at most 640 px, at JPEG quality 60, with 96 KiB reserved per frame (about 1.9 MiB in total). `Frame Interval (ms)`, `Frames Kept`, `Frame Slot Size (KiB)`, `Max Frame Size (px)` and `JPEG Quality` can be changed in the same section. A frame larger than its slot is re-encoded once at lower quality and dropped if it still doesn't fit. The buffer is capped at 16 MiB.
+
+All frames travel in one attachment, `bugsplat-replay.bsr`, so the replay adds at most one file to a report however many frames you keep. Capture reads the back buffer back from the GPU asynchronously and encodes on a background thread, so it does not stall the game or render thread. Replay doesn't record in the editor, or while HDR output is enabled.
+
+By default the replay is only added to crash reports, not to reports for non-fatal ensures. Select `Include On Ensures` to add it to ensure reports too, at most once every 30 seconds; writing it briefly blocks the thread that hit the ensure. This setting applies to Unreal Engine 5.8 and newer.
+
+Pause capture while your game shows screens you don't want in crash reports, such as chat, account or payment details, and resume it afterwards. Frames captured before the pause are kept. From Blueprint, use the `Pause BugSplat Replay` and `Resume BugSplat Replay` nodes. From C++, add `BugSplatReplay` to your module's dependencies and call:
+
+```cpp
+#include "BugSplatReplay.h"
+
+UBugSplatReplay::Pause();
+UBugSplatReplay::Resume();
+```
+
+| Platform | How the replay reaches the crash report |
+|----------|-----------------------------------------|
+| Windows, macOS and Linux, Unreal Engine 5.8 and newer | Written from memory into the report when the crash is handled. Nothing is written to disk while the game runs. |
+| Windows, Unreal Engine 5.6 and 5.7 | One file in `Saved/BugSplat/Replay`, updated in place after every frame and moved into the report at crash time. The engine also moves it into ensure reports; the plugin writes a fresh copy on the next frame. |
+| Android | One file in `Saved/BugSplat/Replay`, updated in place after every frame and attached by the BugSplat Android SDK. The previous run's file is left untouched for the first 5 seconds after launch so the SDK can upload it with the previous run's report, so a crash in those 5 seconds carries the previous run's replay. |
+| iOS | Not attached. The iOS crash reporter supports a single attachment, which the plugin uses for the log. Turn the setting off for iOS with `bEnableReplay=False` under `[/Script/BugSplatRuntime.BugSplatEditorSettings]` in `Config/IOS/IOSEngine.ini`. |
+
+On older engine versions the replay is recorded but not attached, because those versions don't let a plugin add a file to the crash report folder.
+
+The recorder runs on any target where the engine can read back the viewport. If your crash handling is custom, `FBugSplatReplayModule` in the `BugSplatReplay` module exposes the replay buffer (`GetReplayBuffer`, `GetReplayBufferSize`), which stays at a fixed address for the life of the process and can be copied as is into a report as `bugsplat-replay.bsr`. Call `StopForCrash` first. If your handler can only attach files, `EnableReplayFile` keeps one copy on disk and returns its path, and `SetDirectory` chooses where it goes.
+
 ## 🏃 Usage
 
 Once you've installed the plugin, add the following C++ snippet to your game to generate a sample crash.

@@ -1,0 +1,101 @@
+// Copyright BugSplat. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Containers/Ticker.h"
+#include "RHI.h"
+#include "RHIResources.h"
+#include "Runtime/Launch/Resources/Version.h"
+#include <atomic>
+
+#define BUGSPLAT_UE_AT_LEAST(Major, Minor) (ENGINE_MAJOR_VERSION > Major || (ENGINE_MAJOR_VERSION == Major && ENGINE_MINOR_VERSION >= Minor))
+
+class SWindow;
+class FRHIGPUTextureReadback;
+class IImageWrapperModule;
+class ISlateViewportProvider;
+
+DECLARE_LOG_CATEGORY_EXTERN(LogBugSplatReplay, Log, All);
+
+struct FBugSplatReplayConfig
+{
+	int32 IntervalMs = 1000;
+	int32 FrameCount = 20;
+	int32 SlotCapacity = 96 * 1024;
+	int32 MaxSize = 640;
+	int32 JpegQuality = 60;
+};
+
+class FBugSplatReplayRecorder
+{
+public:
+	FBugSplatReplayRecorder(const FBugSplatReplayConfig& InConfig, const FString& InSdkVersion);
+	~FBugSplatReplayRecorder();
+
+	static int64 GetBufferSize(const FBugSplatReplayConfig& InConfig);
+
+	bool Start();
+	void Stop();
+
+	bool IsRecording() const { return bRecording; }
+	void SetPaused(bool bInPaused) { bPaused = bInPaused; }
+	bool IsPaused() const { return bPaused; }
+	void StopForCrash() { bCrashing = true; }
+
+	const void* GetBuffer() const { return Buffer; }
+	int64 GetBufferSize() const { return BufferSize; }
+
+	bool EnableFile(const FString& Path, float PreserveExistingSeconds);
+
+private:
+	bool Tick(float DeltaTime);
+	void OnSystemError();
+	bool IsCrashing() const;
+
+#if BUGSPLAT_UE_AT_LEAST(5, 8)
+	void OnBackBufferReadyToPresent(SWindow& Window, ISlateViewportProvider& ViewportProvider);
+#elif BUGSPLAT_UE_AT_LEAST(5, 5)
+	void OnBackBufferReadyToPresent(SWindow& Window, const FTextureRHIRef& BackBuffer);
+#else
+	void OnBackBufferReadyToPresent(SWindow& Window, const FTexture2DRHIRef& BackBuffer);
+#endif
+	void Capture_RenderThread(SWindow& Window, FRHITexture* BackBuffer);
+	void ProcessFrame(const uint8* Data, int32 RowPitchInPixels, FIntPoint SourceSize, EPixelFormat Format, FDateTime Timestamp);
+	void StoreFrame(const TArray64<uint8>& Jpeg, FIntPoint FrameSize, FDateTime Timestamp);
+	void WriteFileSlot(uint32 Slot);
+	bool WriteWholeFile(const FString& Path);
+
+	const FBugSplatReplayConfig Config;
+	const uint32 DataOffset;
+	const int64 BufferSize;
+	uint8* Buffer = nullptr;
+
+	IImageWrapperModule* ImageWrapperModule = nullptr;
+	FTSTicker::FDelegateHandle TickerHandle;
+	FDelegateHandle BackBufferHandle;
+	FDelegateHandle SystemErrorHandle;
+	FTSTicker::FDelegateHandle PreserveTickerHandle;
+
+	std::atomic<bool> bRecording{ false };
+	std::atomic<bool> bPaused{ false };
+	std::atomic<bool> bStopping{ false };
+	std::atomic<bool> bCrashing{ false };
+	std::atomic<bool> bCaptureRequested{ false };
+	std::atomic<bool> bMappedReleased{ false };
+	std::atomic<bool> bWorkerBusy{ false };
+	std::atomic<void*> TargetWindow{ nullptr };
+
+	enum class EStage : uint8 { Idle, Copying, Mapped };
+	EStage Stage_RenderThread = EStage::Idle;
+	FRHIGPUTextureReadback* Readback_RenderThread = nullptr;
+	FIntPoint ReadbackSize_RenderThread = FIntPoint::ZeroValue;
+	EPixelFormat ReadbackFormat_RenderThread = PF_Unknown;
+	FDateTime CopyTimestamp_RenderThread;
+	bool bLoggedUnsupportedFormat_RenderThread = false;
+	bool bLoggedHDR_RenderThread = false;
+
+	FCriticalSection WriteLock;
+	uint32 NextFrame = 1;
+	FString FilePath;
+};

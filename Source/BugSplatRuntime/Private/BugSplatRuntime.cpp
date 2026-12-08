@@ -2,12 +2,14 @@
 
 #include "BugSplatRuntime.h"
 #include "BugSplatEditorSettings.h"
+#include "BugSplatReplayModule.h"
 
 #include "Developer/Settings/Public/ISettingsModule.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 #include "CoreMinimal.h"
 #include "HAL/FileManager.h"
+#include "HAL/PlatformFileManager.h"
 #include "Misc/Paths.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Runtime/Core/Public/GenericPlatform/GenericPlatformCrashContext.h"
@@ -20,6 +22,7 @@
 #include "HAL/PlatformMemory.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/CommandLine.h"
+#include "Misc/CoreDelegates.h"
 
 #if PLATFORM_IOS
 #import <Foundation/Foundation.h>
@@ -39,6 +42,15 @@
 DECLARE_LOG_CATEGORY_EXTERN(LogBugsplat, Verbose, All);
 
 DEFINE_LOG_CATEGORY(LogBugsplat);
+
+static FSimpleMulticastDelegate& BugSplatOnPostEngineInit()
+{
+#if ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8)
+	return FCoreDelegates::GetOnPostEngineInit();
+#else
+	return FCoreDelegates::OnPostEngineInit;
+#endif
+}
 
 // Common function to gather crash attributes
 TMap<FString, FString> FBugSplatRuntimeModule::GetCrashAttributes() const
@@ -280,6 +292,10 @@ void FBugSplatRuntimeModule::StartupModule()
 			BugSplatEditorSettings);
 	}
 
+#if !PLATFORM_IOS && !PLATFORM_ANDROID
+	PostEngineInitHandle = BugSplatOnPostEngineInit().AddRaw(this, &FBugSplatRuntimeModule::AddReplayToCrashContext);
+#endif
+
 #if PLATFORM_IOS
 	if (BugSplatEditorSettings->bEnableCrashReportingIos)
 		SetupCrashReportingIos();
@@ -295,6 +311,11 @@ void FBugSplatRuntimeModule::StartupModule()
 
 void FBugSplatRuntimeModule::ShutdownModule()
 {
+	BugSplatOnPostEngineInit().Remove(PostEngineInitHandle);
+#if WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))
+	FGenericCrashContext::OnAdditionalCrashContextDelegate().Remove(ReplayCrashContextHandle);
+#endif
+
 	if (ISettingsModule* SettingsModule = FModuleManager::GetModulePtr<ISettingsModule>("Settings"))
 	{
 		SettingsModule->UnregisterSettings("Project", "Plugins", "BugSplat");
@@ -320,6 +341,91 @@ UBugSplatEditorSettings* FBugSplatRuntimeModule::GetSettings() const
 {
 	return BugSplatEditorSettings;
 }
+
+void FBugSplatRuntimeModule::AddReplayToCrashContext()
+{
+	FBugSplatReplayModule& ReplayModule = FBugSplatReplayModule::Get();
+	if (!ReplayModule.IsEnabled())
+	{
+		return;
+	}
+
+#if WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))
+	// The writer's buffer API appends its own extension, so the buffer is written out at crash time and moved in under its own name.
+	// One folder per process, so two instances crashing at once never move each other's copy.
+	ReplayCrashPath = FPaths::Combine(ReplayModule.GetDirectory(), TEXT("Report"), FString::FromInt(FPlatformProcess::GetCurrentProcessId()), FBugSplatReplayModule::GetReplayFileName());
+	bReplayOnEnsures = BugSplatEditorSettings->bReplayOnEnsures;
+	ReplayCrashContextHandle = FGenericCrashContext::OnAdditionalCrashContextDelegate().AddLambda([this](FCrashContextExtendedWriter& Writer)
+	{
+		FBugSplatReplayModule& Replay = FBugSplatReplayModule::Get();
+
+		// The context type isn't passed to this delegate; FDebug::IsEnsuring() is true only inside FDebug::EnsureFailed, which reports ensures synchronously.
+		const bool bEnsure = FDebug::IsEnsuring() && !GIsCriticalError;
+		if (bEnsure)
+		{
+			const double Now = FPlatformTime::Seconds();
+			if (!bReplayOnEnsures || Now - LastEnsureReplaySeconds < 30.0)
+			{
+				return;
+			}
+			LastEnsureReplaySeconds = Now;
+		}
+		else if (GIsCriticalError)
+		{
+			// Continuable reports such as stalls also reach this delegate, so only fatal errors stop the recorder; the recorder stops itself on system errors.
+			Replay.StopForCrash();
+		}
+
+		const void* Buffer = Replay.GetReplayBuffer();
+		if (!Buffer)
+		{
+			return;
+		}
+
+		IPlatformFile& PlatformFile = IPlatformFile::GetPlatformPhysical();
+		const FString Directory = FPaths::GetPath(ReplayCrashPath);
+		if (!PlatformFile.CreateDirectoryTree(*Directory))
+		{
+			return;
+		}
+		{
+			TUniquePtr<IFileHandle> File(PlatformFile.OpenWrite(*ReplayCrashPath));
+			if (!File || !File->Write(static_cast<const uint8*>(Buffer), Replay.GetReplayBufferSize()))
+			{
+				return;
+			}
+		}
+		Writer.MoveFile(*ReplayCrashPath);
+		PlatformFile.DeleteDirectory(*Directory);
+	});
+#elif PLATFORM_WINDOWS && ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 6
+	const FString Path = ReplayModule.EnableReplayFile();
+	if (!Path.IsEmpty())
+	{
+		FGenericCrashContext::AddFile(Path);
+	}
+#else
+	UE_LOG(LogBugsplat, Warning, TEXT("Replay is recorded but this engine version can't add it to crash reports on this platform"));
+#endif
+}
+
+#if PLATFORM_ANDROID
+// Receives the in-memory replay buffer. The bundled SDK can only attach files for now, so the buffer is mirrored to one file.
+static TArray<FString> GetReplayAttachments(const void* Buffer, int64 Size)
+{
+	TArray<FString> Attachments;
+	if (Buffer && Size > 0)
+	{
+		// The SDK uploads the previous run's attachments from a background thread after launch, so leave that file alone for a while.
+		const FString Path = FBugSplatReplayModule::Get().EnableReplayFile(5.0f);
+		if (!Path.IsEmpty())
+		{
+			Attachments.Add(Path);
+		}
+	}
+	return Attachments;
+}
+#endif
 
 void FBugSplatRuntimeModule::SetupCrashReportingIos()
 {
@@ -397,10 +503,16 @@ void FBugSplatRuntimeModule::SetupCrashReportingAndroid()
 
 	FString LogFile = FPaths::ConvertRelativePathToFull(FAndroidOutputDevices::GetAbsoluteLogFilename());
 
-	// Create string array with single log file
-	jobjectArray AttachmentArray = Env->NewObjectArray(1,
-		Env->FindClass("java/lang/String"),
-		*FJavaClassObject::GetJString(LogFile));
+	TArray<FString> Attachments;
+	Attachments.Add(LogFile);
+	FBugSplatReplayModule& ReplayModule = FBugSplatReplayModule::Get();
+	Attachments.Append(GetReplayAttachments(ReplayModule.GetReplayBuffer(), ReplayModule.GetReplayBufferSize()));
+
+	jobjectArray AttachmentArray = Env->NewObjectArray(Attachments.Num(), Env->FindClass("java/lang/String"), nullptr);
+	for (int32 Index = 0; Index < Attachments.Num(); ++Index)
+	{
+		Env->SetObjectArrayElement(AttachmentArray, Index, *FJavaClassObject::GetJString(Attachments[Index]));
+	}
 
 	// Update method signature to include Map parameter
 	jmethodID InitBugSplatMethod = FJavaWrapper::FindStaticMethod(Env, BugSplatClass, "init",
