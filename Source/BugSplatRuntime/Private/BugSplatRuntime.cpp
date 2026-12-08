@@ -355,6 +355,12 @@ static bool ShouldAttachToEnsure(bool bEnabled, double& LastAttachedSeconds)
 	return true;
 }
 
+// One folder per process, so two instances crashing at once never move each other's copy.
+static FString CrashCopyPath(const FString& Directory, const TCHAR* FileName)
+{
+	return FPaths::Combine(Directory, TEXT("Report"), FString::FromInt(FPlatformProcess::GetCurrentProcessId()), FileName);
+}
+
 static void MoveIntoCrashReport(FCrashContextExtendedWriter& Writer, const FString& Path, const void* Buffer, int64 Size)
 {
 	if (!Buffer || Path.IsEmpty())
@@ -362,14 +368,21 @@ static void MoveIntoCrashReport(FCrashContextExtendedWriter& Writer, const FStri
 		return;
 	}
 
+	IPlatformFile& PlatformFile = IPlatformFile::GetPlatformPhysical();
+	const FString Directory = FPaths::GetPath(Path);
+	if (!PlatformFile.CreateDirectoryTree(*Directory))
 	{
-		TUniquePtr<IFileHandle> File(IPlatformFile::GetPlatformPhysical().OpenWrite(*Path));
+		return;
+	}
+	{
+		TUniquePtr<IFileHandle> File(PlatformFile.OpenWrite(*Path));
 		if (!File || !File->Write(static_cast<const uint8*>(Buffer), Size))
 		{
 			return;
 		}
 	}
 	Writer.MoveFile(*Path);
+	PlatformFile.DeleteDirectory(*Directory);
 }
 #endif
 
@@ -387,14 +400,11 @@ void FBugSplatRuntimeModule::AddAttachmentsToCrashContext()
 	// The writer's buffer API appends its own extension, so each buffer is written out at crash time and moved in under its own name.
 	if (bReplay)
 	{
-		ReplayCrashPath = FPaths::Combine(ReplayModule.GetDirectory(), FBugSplatReplayModule::GetReplayFileName());
+		ReplayCrashPath = CrashCopyPath(ReplayModule.GetDirectory(), FBugSplatReplayModule::GetReplayFileName());
 	}
 	if (bBreadcrumbs)
 	{
-		// A separate folder, so a file enabled with EnableFile is never truncated or moved.
-		const FString ReportDirectory = FPaths::Combine(FBugSplatBreadcrumbs::GetDirectory(), TEXT("Report"));
-		IFileManager::Get().MakeDirectory(*ReportDirectory, true);
-		BreadcrumbsCrashPath = FPaths::Combine(ReportDirectory, FBugSplatBreadcrumbs::GetFileName());
+		BreadcrumbsCrashPath = CrashCopyPath(FBugSplatBreadcrumbs::GetDirectory(), FBugSplatBreadcrumbs::GetFileName());
 	}
 	bReplayOnEnsures = BugSplatEditorSettings->bReplayOnEnsures;
 	bBreadcrumbsOnEnsures = BugSplatEditorSettings->bBreadcrumbsOnEnsures;
