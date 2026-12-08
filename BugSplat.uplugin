@@ -21,6 +21,11 @@
             "LoadingPhase": "Default"
         },
         {
+            "Name": "BugSplatBreadcrumbs",
+            "Type": "Runtime",
+            "LoadingPhase": "Default"
+        },
+        {
             "Name": "BugSplatSessionReplay",
             "Type": "Runtime",
             "LoadingPhase": "Default"

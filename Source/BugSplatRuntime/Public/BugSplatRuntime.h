@@ -25,13 +25,16 @@ public:
 private:
 	void SetupCrashReportingIos();
 	void SetupCrashReportingAndroid();
-	void AddSessionReplayToCrashContext();
+	void AddAttachmentsToCrashContext();
 
 	FDelegateHandle PostEngineInitHandle;
-	FDelegateHandle SessionReplayCrashContextHandle;
+	FDelegateHandle CrashContextHandle;
 	FString SessionReplayCrashPath;
+	FString BreadcrumbsCrashPath;
 	bool bSessionReplayOnEnsures = false;
+	bool bBreadcrumbsOnEnsures = false;
 	double LastEnsureSessionReplaySeconds = -1.0e9;
+	double LastEnsureBreadcrumbsSeconds = -1.0e9;
 
 	UBugSplatEditorSettings* BugSplatEditorSettings;
 };

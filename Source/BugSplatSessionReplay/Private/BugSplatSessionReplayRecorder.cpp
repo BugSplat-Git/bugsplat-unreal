@@ -1,6 +1,7 @@
 // Copyright BugSplat. All Rights Reserved.
 
 #include "BugSplatSessionReplayRecorder.h"
+#include "BugSplatSessionClock.h"
 
 #include "Async/Async.h"
 #include "Engine/Engine.h"
@@ -119,11 +120,6 @@ namespace BugSplatSessionReplay
 		return Crc ^ 0xFFFFFFFFu;
 	}
 
-	static int64 ToUnixMicroseconds(const FDateTime& Time)
-	{
-		return (Time.GetTicks() - FDateTime(1970, 1, 1).GetTicks()) / ETimespan::TicksPerMicrosecond;
-	}
-
 	template <typename T>
 	static FORCEINLINE void Put(uint8* Base, uint32 Offset, T Value)
 	{
@@ -180,15 +176,11 @@ FBugSplatSessionReplayRecorder::FBugSplatSessionReplayRecorder(const FBugSplatSe
 	Put<uint16>(Buffer, 48, uint16(Config.MaxSize));
 	Put<uint16>(Buffer, 50, uint16(Config.MaxSize));
 	Put<uint32>(Buffer, 52, 0);
-	Put<int64>(Buffer, 56, ToUnixMicroseconds(FDateTime::UtcNow()));
+	Put<int64>(Buffer, 56, FBugSplatSessionClock::GetSessionStart());
 	FMemory::Memcpy(Buffer + 64, "unreal", 6);
 	const FTCHARToUTF8 Version(*InSdkVersion);
 	FMemory::Memcpy(Buffer + 80, Version.Get(), FMath::Min(Version.Length(), 15));
-	const FGuid SessionId = FApp::GetSessionId();
-	Put<uint32>(Buffer, 96, SessionId.A);
-	Put<uint32>(Buffer, 100, SessionId.B);
-	Put<uint32>(Buffer, 104, SessionId.C);
-	Put<uint32>(Buffer, 108, SessionId.D);
+	FBugSplatSessionClock::GetSessionId(Buffer + 96);
 	Put<uint32>(Buffer, 124, Crc32(Buffer, 124));
 }
 
@@ -461,11 +453,11 @@ void FBugSplatSessionReplayRecorder::Capture_RenderThread(SWindow& Window, FRHIT
 	Readback_RenderThread->EnqueueCopy(RHICmdList, BackBuffer);
 	RHICmdList.Transition(FRHITransitionInfo(BackBuffer, ERHIAccess::CopySrc, BackBufferAccess));
 
-	CopyTimestamp_RenderThread = FDateTime::UtcNow();
+	CopyTimestamp_RenderThread = FBugSplatSessionClock::Now();
 	Stage_RenderThread = EStage::Copying;
 }
 
-void FBugSplatSessionReplayRecorder::ProcessFrame(const uint8* Data, int32 RowPitchInPixels, FIntPoint SourceSize, EPixelFormat Format, FDateTime Timestamp)
+void FBugSplatSessionReplayRecorder::ProcessFrame(const uint8* Data, int32 RowPitchInPixels, FIntPoint SourceSize, EPixelFormat Format, int64 Timestamp)
 {
 	const int32 LongEdge = FMath::Max(SourceSize.X, SourceSize.Y);
 	FIntPoint TargetSize = SourceSize;
@@ -508,7 +500,7 @@ void FBugSplatSessionReplayRecorder::ProcessFrame(const uint8* Data, int32 RowPi
 	}
 }
 
-void FBugSplatSessionReplayRecorder::StoreFrame(const TArray64<uint8>& Jpeg, FIntPoint FrameSize, FDateTime Timestamp)
+void FBugSplatSessionReplayRecorder::StoreFrame(const TArray64<uint8>& Jpeg, FIntPoint FrameSize, int64 Timestamp)
 {
 	using namespace BugSplatSessionReplay;
 
@@ -538,7 +530,7 @@ void FBugSplatSessionReplayRecorder::StoreFrame(const TArray64<uint8>& Jpeg, FIn
 	Put<uint32>(Entry, 8, Crc32(Payload, Length));
 	Put<uint16>(Entry, 12, uint16(FrameSize.X));
 	Put<uint16>(Entry, 14, uint16(FrameSize.Y));
-	Put<int64>(Entry, 16, ToUnixMicroseconds(Timestamp));
+	Put<int64>(Entry, 16, Timestamp);
 
 	FPlatformMisc::MemoryBarrier();
 	FPlatformAtomics::InterlockedExchange(Seq, int32(NextFrame * 2));
