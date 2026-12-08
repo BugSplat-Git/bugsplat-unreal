@@ -323,9 +323,12 @@ BUGSPLAT_API bugsplat_result BUGSPLAT_CALL bugsplat_add_breadcrumb(const char* m
  */
 BUGSPLAT_API bugsplat_result BUGSPLAT_CALL bugsplat_add_breadcrumb_ex(const char* category, bugsplat_breadcrumb_level level,
                                                                        const char* message, const char* data_json);
-/** A line from the application's logger, kept apart from breadcrumbs; category is its channel. */
+/**
+ * A line from the application's logger, kept apart from breadcrumbs; category is its channel.
+ * data_json is NULL or an object, as for bugsplat_add_breadcrumb_ex().
+ */
 BUGSPLAT_API bugsplat_result BUGSPLAT_CALL bugsplat_add_log_line(const char* category, bugsplat_breadcrumb_level level,
-                                                                  const char* message);
+                                                                  const char* message, const char* data_json);
 /**
  * The clock every breadcrumb and frame is stamped with, Unix microseconds UTC: the wall clock read
  * once, at the first use, plus monotonic time since. Engines that write their own replay ring
@@ -342,11 +345,14 @@ BUGSPLAT_API int64_t BUGSPLAT_CALL bugsplat_session_clock_us(void);
 BUGSPLAT_API bugsplat_result BUGSPLAT_CALL bugsplat_replay_begin(uint32_t slot_count, uint32_t slot_capacity, uint32_t interval_ms,
                                                                   uint32_t max_width, uint32_t max_height);
 /**
- * Adds one encoded JPEG frame, replacing the oldest, stamped with bugsplat_session_clock_us().
- * BUGSPLAT_ERR_LIMIT_EXCEEDED when it is larger than a slot (re-encode it smaller or skip it),
- * BUGSPLAT_ERR_NOT_INITIALIZED without an active recording.
+ * Adds one encoded JPEG frame, replacing the oldest. capture_time_us is bugsplat_session_clock_us()
+ * read when the frame was captured, before readback and encoding, so the frame lines up with
+ * breadcrumbs; 0 means now, and so does a value that cannot come from that clock (negative or
+ * later than now). BUGSPLAT_ERR_LIMIT_EXCEEDED when it is larger than a slot (re-encode it
+ * smaller or skip it), BUGSPLAT_ERR_NOT_INITIALIZED without an active recording.
  */
-BUGSPLAT_API bugsplat_result BUGSPLAT_CALL bugsplat_replay_add_frame(const void* jpeg, size_t size, uint32_t width, uint32_t height);
+BUGSPLAT_API bugsplat_result BUGSPLAT_CALL bugsplat_replay_add_frame(const void* jpeg, size_t size, uint32_t width, uint32_t height,
+                                                                      int64_t capture_time_us);
 /** Stops the recording; reports no longer carry it. May wait as bugsplat_replay_begin() does. */
 BUGSPLAT_API void BUGSPLAT_CALL bugsplat_replay_end(void);
 
