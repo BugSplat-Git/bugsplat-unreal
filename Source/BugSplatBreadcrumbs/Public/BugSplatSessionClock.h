@@ -5,7 +5,7 @@
 #include "CoreMinimal.h"
 
 /**
- * The one clock for every time BugSplat writes in this process, so breadcrumbs and session replay frames
+ * The one clock for every time BugSplat writes in this process, so breadcrumbs and replay frames
  * line up. The wall clock is read once, on first use; later times advance with a monotonic clock, so a
  * clock change during the session can't reorder anything.
  */

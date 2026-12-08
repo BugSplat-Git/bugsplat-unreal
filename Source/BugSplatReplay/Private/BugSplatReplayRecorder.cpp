@@ -1,6 +1,6 @@
 // Copyright BugSplat. All Rights Reserved.
 
-#include "BugSplatSessionReplayRecorder.h"
+#include "BugSplatReplayRecorder.h"
 #include "BugSplatSessionClock.h"
 
 #include "Async/Async.h"
@@ -25,9 +25,9 @@
 #include "Slate/SlateViewportProvider.h"
 #endif
 
-DEFINE_LOG_CATEGORY(LogBugSplatSessionReplay);
+DEFINE_LOG_CATEGORY(LogBugSplatReplay);
 
-namespace BugSplatSessionReplay
+namespace BugSplatReplay
 {
 	static bool IsSupportedFormat(EPixelFormat Format)
 	{
@@ -93,7 +93,7 @@ namespace BugSplatSessionReplay
 	}
 }
 
-namespace BugSplatSessionReplay
+namespace BugSplatReplay
 {
 	static uint32 Crc32Table[256];
 
@@ -143,17 +143,17 @@ namespace BugSplatSessionReplay
 	}
 }
 
-int64 FBugSplatSessionReplayRecorder::GetBufferSize(const FBugSplatSessionReplayConfig& InConfig)
+int64 FBugSplatReplayRecorder::GetBufferSize(const FBugSplatReplayConfig& InConfig)
 {
-	return int64(BugSplatSessionReplay::DataOffset(InConfig.FrameCount)) + int64(InConfig.FrameCount) * InConfig.SlotCapacity;
+	return int64(BugSplatReplay::DataOffset(InConfig.FrameCount)) + int64(InConfig.FrameCount) * InConfig.SlotCapacity;
 }
 
-FBugSplatSessionReplayRecorder::FBugSplatSessionReplayRecorder(const FBugSplatSessionReplayConfig& InConfig, const FString& InSdkVersion)
+FBugSplatReplayRecorder::FBugSplatReplayRecorder(const FBugSplatReplayConfig& InConfig, const FString& InSdkVersion)
 	: Config(InConfig)
-	, DataOffset(BugSplatSessionReplay::DataOffset(InConfig.FrameCount))
+	, DataOffset(BugSplatReplay::DataOffset(InConfig.FrameCount))
 	, BufferSize(GetBufferSize(InConfig))
 {
-	using namespace BugSplatSessionReplay;
+	using namespace BugSplatReplay;
 
 	InitCrc32();
 
@@ -184,7 +184,7 @@ FBugSplatSessionReplayRecorder::FBugSplatSessionReplayRecorder(const FBugSplatSe
 	Put<uint32>(Buffer, 124, Crc32(Buffer, 124));
 }
 
-FBugSplatSessionReplayRecorder::~FBugSplatSessionReplayRecorder()
+FBugSplatReplayRecorder::~FBugSplatReplayRecorder()
 {
 	if (PreserveTickerHandle.IsValid())
 	{
@@ -193,7 +193,7 @@ FBugSplatSessionReplayRecorder::~FBugSplatSessionReplayRecorder()
 	Stop();
 }
 
-bool FBugSplatSessionReplayRecorder::EnableFile(const FString& Path, float PreserveExistingSeconds)
+bool FBugSplatReplayRecorder::EnableFile(const FString& Path, float PreserveExistingSeconds)
 {
 	if (PreserveExistingSeconds > 0.0f && FPlatformFileManager::Get().GetPlatformFile().FileExists(*Path))
 	{
@@ -211,7 +211,7 @@ bool FBugSplatSessionReplayRecorder::EnableFile(const FString& Path, float Prese
 	return WriteWholeFile(Path);
 }
 
-bool FBugSplatSessionReplayRecorder::WriteWholeFile(const FString& Path)
+bool FBugSplatReplayRecorder::WriteWholeFile(const FString& Path)
 {
 	FScopeLock Lock(&WriteLock);
 	if (IsCrashing())
@@ -228,7 +228,7 @@ bool FBugSplatSessionReplayRecorder::WriteWholeFile(const FString& Path)
 	return true;
 }
 
-bool FBugSplatSessionReplayRecorder::Start()
+bool FBugSplatReplayRecorder::Start()
 {
 	if (bRecording)
 	{
@@ -237,30 +237,30 @@ bool FBugSplatSessionReplayRecorder::Start()
 
 	if (GIsEditor || !FApp::CanEverRender() || !FSlateApplication::IsInitialized() || !FSlateApplication::Get().GetRenderer())
 	{
-		UE_LOG(LogBugSplatSessionReplay, Log, TEXT("Session replay is not recording: no game window is rendered in this process"));
+		UE_LOG(LogBugSplatReplay, Log, TEXT("Replay is not recording: no game window is rendered in this process"));
 		return false;
 	}
 
 	ImageWrapperModule = FModuleManager::LoadModulePtr<IImageWrapperModule>(FName("ImageWrapper"));
 	if (!ImageWrapperModule || !ImageWrapperModule->CreateImageWrapper(EImageFormat::JPEG).IsValid())
 	{
-		UE_LOG(LogBugSplatSessionReplay, Log, TEXT("Session replay is not recording: JPEG encoding is not available"));
+		UE_LOG(LogBugSplatReplay, Log, TEXT("Replay is not recording: JPEG encoding is not available"));
 		return false;
 	}
 
 	bStopping = false;
-	SystemErrorHandle = FCoreDelegates::OnHandleSystemError.AddRaw(this, &FBugSplatSessionReplayRecorder::OnSystemError);
-	BackBufferHandle = FSlateApplication::Get().GetRenderer()->OnBackBufferReadyToPresent().AddRaw(this, &FBugSplatSessionReplayRecorder::OnBackBufferReadyToPresent);
+	SystemErrorHandle = FCoreDelegates::OnHandleSystemError.AddRaw(this, &FBugSplatReplayRecorder::OnSystemError);
+	BackBufferHandle = FSlateApplication::Get().GetRenderer()->OnBackBufferReadyToPresent().AddRaw(this, &FBugSplatReplayRecorder::OnBackBufferReadyToPresent);
 	TickerHandle = FTSTicker::GetCoreTicker().AddTicker(
-		FTickerDelegate::CreateRaw(this, &FBugSplatSessionReplayRecorder::Tick),
+		FTickerDelegate::CreateRaw(this, &FBugSplatReplayRecorder::Tick),
 		Config.IntervalMs / 1000.0f);
 	bRecording = true;
 
-	UE_LOG(LogBugSplatSessionReplay, Log, TEXT("Session replay recording %d frames every %d ms"), Config.FrameCount, Config.IntervalMs);
+	UE_LOG(LogBugSplatReplay, Log, TEXT("Replay recording %d frames every %d ms"), Config.FrameCount, Config.IntervalMs);
 	return true;
 }
 
-void FBugSplatSessionReplayRecorder::Stop()
+void FBugSplatReplayRecorder::Stop()
 {
 	if (!bRecording)
 	{
@@ -289,7 +289,7 @@ void FBugSplatSessionReplayRecorder::Stop()
 		FPlatformProcess::Sleep(0.001f);
 	}
 
-	ENQUEUE_RENDER_COMMAND(BugSplatSessionReplayRelease)(
+	ENQUEUE_RENDER_COMMAND(BugSplatReplayRelease)(
 		[this](FRHICommandListImmediate& RHICmdList)
 		{
 			if (Readback_RenderThread)
@@ -306,17 +306,17 @@ void FBugSplatSessionReplayRecorder::Stop()
 	FlushRenderingCommands();
 }
 
-void FBugSplatSessionReplayRecorder::OnSystemError()
+void FBugSplatReplayRecorder::OnSystemError()
 {
 	bCrashing = true;
 }
 
-bool FBugSplatSessionReplayRecorder::IsCrashing() const
+bool FBugSplatReplayRecorder::IsCrashing() const
 {
 	return bCrashing || GIsCriticalError;
 }
 
-bool FBugSplatSessionReplayRecorder::Tick(float DeltaTime)
+bool FBugSplatReplayRecorder::Tick(float DeltaTime)
 {
 	if (bPaused || IsCrashing())
 	{
@@ -339,23 +339,23 @@ bool FBugSplatSessionReplayRecorder::Tick(float DeltaTime)
 }
 
 #if BUGSPLAT_UE_AT_LEAST(5, 8)
-void FBugSplatSessionReplayRecorder::OnBackBufferReadyToPresent(SWindow& Window, ISlateViewportProvider& ViewportProvider)
+void FBugSplatReplayRecorder::OnBackBufferReadyToPresent(SWindow& Window, ISlateViewportProvider& ViewportProvider)
 {
 	Capture_RenderThread(Window, ViewportProvider.GetBackBufferResource());
 }
 #elif BUGSPLAT_UE_AT_LEAST(5, 5)
-void FBugSplatSessionReplayRecorder::OnBackBufferReadyToPresent(SWindow& Window, const FTextureRHIRef& BackBuffer)
+void FBugSplatReplayRecorder::OnBackBufferReadyToPresent(SWindow& Window, const FTextureRHIRef& BackBuffer)
 {
 	Capture_RenderThread(Window, BackBuffer.GetReference());
 }
 #else
-void FBugSplatSessionReplayRecorder::OnBackBufferReadyToPresent(SWindow& Window, const FTexture2DRHIRef& BackBuffer)
+void FBugSplatReplayRecorder::OnBackBufferReadyToPresent(SWindow& Window, const FTexture2DRHIRef& BackBuffer)
 {
 	Capture_RenderThread(Window, BackBuffer.GetReference());
 }
 #endif
 
-void FBugSplatSessionReplayRecorder::Capture_RenderThread(SWindow& Window, FRHITexture* BackBuffer)
+void FBugSplatReplayRecorder::Capture_RenderThread(SWindow& Window, FRHITexture* BackBuffer)
 {
 	if (bStopping || &Window != TargetWindow.load())
 	{
@@ -413,24 +413,24 @@ void FBugSplatSessionReplayRecorder::Capture_RenderThread(SWindow& Window, FRHIT
 		return;
 	}
 
-	if (BugSplatSessionReplay::IsHDROutputEnabled_RenderThread())
+	if (BugSplatReplay::IsHDROutputEnabled_RenderThread())
 	{
 		if (!bLoggedHDR_RenderThread)
 		{
 			bLoggedHDR_RenderThread = true;
-			UE_LOG(LogBugSplatSessionReplay, Log, TEXT("Session replay does not capture while HDR output is enabled"));
+			UE_LOG(LogBugSplatReplay, Log, TEXT("Replay does not capture while HDR output is enabled"));
 		}
 		return;
 	}
 
 	const FIntVector Size = BackBuffer->GetSizeXYZ();
 	const EPixelFormat Format = BackBuffer->GetFormat();
-	if (!BugSplatSessionReplay::IsSupportedFormat(Format) || Size.X <= 0 || Size.Y <= 0)
+	if (!BugSplatReplay::IsSupportedFormat(Format) || Size.X <= 0 || Size.Y <= 0)
 	{
 		if (!bLoggedUnsupportedFormat_RenderThread)
 		{
 			bLoggedUnsupportedFormat_RenderThread = true;
-			UE_LOG(LogBugSplatSessionReplay, Log, TEXT("Session replay is not recording: back buffer format %s is not supported"), GetPixelFormatString(Format));
+			UE_LOG(LogBugSplatReplay, Log, TEXT("Replay is not recording: back buffer format %s is not supported"), GetPixelFormatString(Format));
 		}
 		return;
 	}
@@ -438,7 +438,7 @@ void FBugSplatSessionReplayRecorder::Capture_RenderThread(SWindow& Window, FRHIT
 	if (!Readback_RenderThread || ReadbackSize_RenderThread != FIntPoint(Size.X, Size.Y) || ReadbackFormat_RenderThread != Format)
 	{
 		delete Readback_RenderThread;
-		Readback_RenderThread = new FRHIGPUTextureReadback(TEXT("BugSplatSessionReplay"));
+		Readback_RenderThread = new FRHIGPUTextureReadback(TEXT("BugSplatReplay"));
 		ReadbackSize_RenderThread = FIntPoint(Size.X, Size.Y);
 		ReadbackFormat_RenderThread = Format;
 	}
@@ -457,7 +457,7 @@ void FBugSplatSessionReplayRecorder::Capture_RenderThread(SWindow& Window, FRHIT
 	Stage_RenderThread = EStage::Copying;
 }
 
-void FBugSplatSessionReplayRecorder::ProcessFrame(const uint8* Data, int32 RowPitchInPixels, FIntPoint SourceSize, EPixelFormat Format, int64 Timestamp)
+void FBugSplatReplayRecorder::ProcessFrame(const uint8* Data, int32 RowPitchInPixels, FIntPoint SourceSize, EPixelFormat Format, int64 Timestamp)
 {
 	const int32 LongEdge = FMath::Max(SourceSize.X, SourceSize.Y);
 	FIntPoint TargetSize = SourceSize;
@@ -471,13 +471,13 @@ void FBugSplatSessionReplayRecorder::ProcessFrame(const uint8* Data, int32 RowPi
 	switch (Format)
 	{
 	case PF_B8G8R8A8:
-		BugSplatSessionReplay::Downscale<PF_B8G8R8A8>(Data, RowPitchInPixels, SourceSize, TargetSize, Pixels);
+		BugSplatReplay::Downscale<PF_B8G8R8A8>(Data, RowPitchInPixels, SourceSize, TargetSize, Pixels);
 		break;
 	case PF_R8G8B8A8:
-		BugSplatSessionReplay::Downscale<PF_R8G8B8A8>(Data, RowPitchInPixels, SourceSize, TargetSize, Pixels);
+		BugSplatReplay::Downscale<PF_R8G8B8A8>(Data, RowPitchInPixels, SourceSize, TargetSize, Pixels);
 		break;
 	default:
-		BugSplatSessionReplay::Downscale<PF_A2B10G10R10>(Data, RowPitchInPixels, SourceSize, TargetSize, Pixels);
+		BugSplatReplay::Downscale<PF_A2B10G10R10>(Data, RowPitchInPixels, SourceSize, TargetSize, Pixels);
 		break;
 	}
 	bMappedReleased = true;
@@ -500,9 +500,9 @@ void FBugSplatSessionReplayRecorder::ProcessFrame(const uint8* Data, int32 RowPi
 	}
 }
 
-void FBugSplatSessionReplayRecorder::StoreFrame(const TArray64<uint8>& Jpeg, FIntPoint FrameSize, int64 Timestamp)
+void FBugSplatReplayRecorder::StoreFrame(const TArray64<uint8>& Jpeg, FIntPoint FrameSize, int64 Timestamp)
 {
-	using namespace BugSplatSessionReplay;
+	using namespace BugSplatReplay;
 
 	FScopeLock Lock(&WriteLock);
 	if (IsCrashing())
@@ -542,9 +542,9 @@ void FBugSplatSessionReplayRecorder::StoreFrame(const TArray64<uint8>& Jpeg, FIn
 	}
 }
 
-void FBugSplatSessionReplayRecorder::WriteFileSlot(uint32 Slot)
+void FBugSplatReplayRecorder::WriteFileSlot(uint32 Slot)
 {
-	using namespace BugSplatSessionReplay;
+	using namespace BugSplatReplay;
 
 	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
 

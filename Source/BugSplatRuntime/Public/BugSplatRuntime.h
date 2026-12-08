@@ -29,11 +29,11 @@ private:
 
 	FDelegateHandle PostEngineInitHandle;
 	FDelegateHandle CrashContextHandle;
-	FString SessionReplayCrashPath;
+	FString ReplayCrashPath;
 	FString BreadcrumbsCrashPath;
-	bool bSessionReplayOnEnsures = false;
+	bool bReplayOnEnsures = false;
 	bool bBreadcrumbsOnEnsures = false;
-	double LastEnsureSessionReplaySeconds = -1.0e9;
+	double LastEnsureReplaySeconds = -1.0e9;
 	double LastEnsureBreadcrumbsSeconds = -1.0e9;
 
 	UBugSplatEditorSettings* BugSplatEditorSettings;

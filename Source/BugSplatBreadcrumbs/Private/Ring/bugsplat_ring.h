@@ -1,4 +1,4 @@
-/* BugSplat rings: the breadcrumb blob (BSB1) and the session replay frame ring (BSR1).
+/* BugSplat rings: the breadcrumb blob (BSB1) and the replay frame ring (BSR1).
  *
  * Self-contained C99: no dependency on the rest of the SDK, no allocation, no locks, no OS calls.
  * The caller owns the blob memory (64-byte aligned for BSB1, 4096 preferred for BSR1), keeps it at
@@ -68,7 +68,7 @@ int bsb1_add(void* blob, uint32_t lane_index, int64_t time_us, uint8_t level,
  * Returns the number of entries copied, or negative on error. */
 int bsb1_copy_entries(void* dst, const void* src);
 
-/* ---- BSR1 session replay frames -------------------------------------------------------------- */
+/* ---- BSR1 replay frames ---------------------------------------------------------------------- */
 
 #define BSR1_HEADER_SIZE 128u
 #define BSR1_ENTRY_SIZE 32u

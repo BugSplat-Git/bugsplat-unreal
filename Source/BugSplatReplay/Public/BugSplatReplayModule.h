@@ -5,25 +5,25 @@
 #include "CoreMinimal.h"
 #include "Modules/ModuleManager.h"
 
-class FBugSplatSessionReplayRecorder;
+class FBugSplatReplayRecorder;
 
 /**
- * Session replay keeps the last few low frame rate JPEG screenshots in one in-memory ring buffer in the
+ * Replay keeps the last few low frame rate JPEG screenshots in one in-memory ring buffer in the
  * BSR1 format. It only records; crash reporting code decides how the buffer gets into a report.
  */
-class BUGSPLATSESSIONREPLAY_API FBugSplatSessionReplayModule : public IModuleInterface
+class BUGSPLATREPLAY_API FBugSplatReplayModule : public IModuleInterface
 {
 public:
 	virtual void StartupModule() override;
 	virtual void ShutdownModule() override;
 
-	static FBugSplatSessionReplayModule& Get();
+	static FBugSplatReplayModule& Get();
 	static bool IsAvailable();
 
 	/** File name the replay buffer must have in a crash report. */
 	static const TCHAR* GetReplayFileName();
 
-	/** True when session replay is enabled in the project settings and the buffer has been allocated. */
+	/** True when replay is enabled in the project settings and the buffer has been allocated. */
 	bool IsEnabled() const;
 
 	/** True once frames are being captured. False when disabled or when this target can't capture. */
@@ -64,7 +64,7 @@ private:
 	void OnPostEngineInit();
 	void OnPreExit();
 
-	TUniquePtr<FBugSplatSessionReplayRecorder> Recorder;
+	TUniquePtr<FBugSplatReplayRecorder> Recorder;
 	FString Directory;
 	FDelegateHandle PostEngineInitHandle;
 	FDelegateHandle PreExitHandle;

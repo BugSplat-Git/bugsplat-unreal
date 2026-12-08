@@ -50,36 +50,36 @@ public:
 		Meta = (DisplayName = "Enable iOS Crash Reporting", ToolTip = "Flag indicating whether to capture crashes on iOS"))
 	bool bEnableCrashReportingIos;
 
-	UPROPERTY(Config, EditAnywhere, Category = "Session Replay",
-		Meta = (DisplayName = "Enable Session Replay", ToolTip = "Keep the last few low frame rate screenshots in memory and add them to crash reports as one bugsplat-replay.bsr attachment. Nothing is uploaded unless a crash report is sent. See the README for the platforms and engine versions that attach it."))
-	bool bEnableSessionReplay;
+	UPROPERTY(Config, EditAnywhere, Category = "Replay",
+		Meta = (DisplayName = "Enable Replay", ToolTip = "Keep the last few low frame rate screenshots in memory and add them to crash reports as one bugsplat-replay.bsr attachment. Nothing is uploaded unless a crash report is sent. See the README for the platforms and engine versions that attach it."))
+	bool bEnableReplay;
 
-	UPROPERTY(Config, EditAnywhere, Category = "Session Replay",
-		Meta = (DisplayName = "Include On Ensures", ToolTip = "Also add session replay to non-fatal ensure reports, at most once every 30 seconds. Writing the replay into a report briefly blocks the thread that hit the ensure. Unreal Engine 5.8 and newer.", EditCondition = "bEnableSessionReplay"))
-	bool bSessionReplayOnEnsures;
+	UPROPERTY(Config, EditAnywhere, Category = "Replay",
+		Meta = (DisplayName = "Include On Ensures", ToolTip = "Also add the replay to non-fatal ensure reports, at most once every 30 seconds. Writing the replay into a report briefly blocks the thread that hit the ensure. Unreal Engine 5.8 and newer.", EditCondition = "bEnableReplay"))
+	bool bReplayOnEnsures;
 
-	UPROPERTY(Config, EditAnywhere, Category = "Session Replay",
-		Meta = (DisplayName = "Frame Interval (ms)", ToolTip = "Milliseconds between session replay frames", ClampMin = "100", UIMin = "100", EditCondition = "bEnableSessionReplay"))
-	int32 SessionReplayIntervalMs;
+	UPROPERTY(Config, EditAnywhere, Category = "Replay",
+		Meta = (DisplayName = "Frame Interval (ms)", ToolTip = "Milliseconds between replay frames", ClampMin = "100", UIMin = "100", EditCondition = "bEnableReplay"))
+	int32 ReplayIntervalMs;
 
-	UPROPERTY(Config, EditAnywhere, Category = "Session Replay",
-		Meta = (DisplayName = "Frames Kept", ToolTip = "Number of frames in the replay buffer. The buffer is capped at 16 MiB, so fewer frames are kept if Frames Kept times Frame Slot Size is larger.", ClampMin = "1", ClampMax = "120", UIMin = "1", UIMax = "120", EditCondition = "bEnableSessionReplay"))
-	int32 SessionReplayFrameCount;
+	UPROPERTY(Config, EditAnywhere, Category = "Replay",
+		Meta = (DisplayName = "Frames Kept", ToolTip = "Number of frames in the replay buffer. The buffer is capped at 16 MiB, so fewer frames are kept if Frames Kept times Frame Slot Size is larger.", ClampMin = "1", ClampMax = "120", UIMin = "1", UIMax = "120", EditCondition = "bEnableReplay"))
+	int32 ReplayFrameCount;
 
-	UPROPERTY(Config, EditAnywhere, Category = "Session Replay",
-		Meta = (DisplayName = "Frame Slot Size (KiB)", ToolTip = "Space reserved for each JPEG frame. A frame that doesn't fit is re-encoded once at lower quality and dropped if it still doesn't fit.", ClampMin = "4", ClampMax = "1024", UIMin = "4", UIMax = "1024", EditCondition = "bEnableSessionReplay"))
-	int32 SessionReplaySlotCapacityKiB;
+	UPROPERTY(Config, EditAnywhere, Category = "Replay",
+		Meta = (DisplayName = "Frame Slot Size (KiB)", ToolTip = "Space reserved for each JPEG frame. A frame that doesn't fit is re-encoded once at lower quality and dropped if it still doesn't fit.", ClampMin = "4", ClampMax = "1024", UIMin = "4", UIMax = "1024", EditCondition = "bEnableReplay"))
+	int32 ReplaySlotCapacityKiB;
 
-	UPROPERTY(Config, EditAnywhere, Category = "Session Replay",
-		Meta = (DisplayName = "Max Frame Size (px)", ToolTip = "Frames are scaled down so their long edge is at most this many pixels", ClampMin = "64", ClampMax = "4096", UIMin = "64", UIMax = "4096", EditCondition = "bEnableSessionReplay"))
-	int32 SessionReplayMaxSize;
+	UPROPERTY(Config, EditAnywhere, Category = "Replay",
+		Meta = (DisplayName = "Max Frame Size (px)", ToolTip = "Frames are scaled down so their long edge is at most this many pixels", ClampMin = "64", ClampMax = "4096", UIMin = "64", UIMax = "4096", EditCondition = "bEnableReplay"))
+	int32 ReplayMaxSize;
 
-	UPROPERTY(Config, EditAnywhere, Category = "Session Replay",
-		Meta = (DisplayName = "JPEG Quality", ToolTip = "JPEG quality of session replay frames", ClampMin = "1", ClampMax = "100", UIMin = "1", UIMax = "100", EditCondition = "bEnableSessionReplay"))
-	int32 SessionReplayJpegQuality;
+	UPROPERTY(Config, EditAnywhere, Category = "Replay",
+		Meta = (DisplayName = "JPEG Quality", ToolTip = "JPEG quality of replay frames", ClampMin = "1", ClampMax = "100", UIMin = "1", UIMax = "100", EditCondition = "bEnableReplay"))
+	int32 ReplayJpegQuality;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs",
-		Meta = (DisplayName = "Enable Breadcrumbs", ToolTip = "Keep the latest breadcrumbs and log lines in memory and add them to crash reports as one bugsplat-breadcrumbs.bsb attachment. Nothing is uploaded unless a crash report is sent. Independent of session replay."))
+		Meta = (DisplayName = "Enable Breadcrumbs", ToolTip = "Keep the latest breadcrumbs and log lines in memory and add them to crash reports as one bugsplat-breadcrumbs.bsb attachment. Nothing is uploaded unless a crash report is sent. Independent of replay."))
 	bool bEnableBreadcrumbs;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs",
