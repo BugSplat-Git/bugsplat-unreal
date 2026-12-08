@@ -209,7 +209,14 @@ public:
 			Handles.Add({ &FCoreDelegates::ApplicationHasEnteredForegroundDelegate, FCoreDelegates::ApplicationHasEnteredForegroundDelegate.AddStatic(&FBugSplatBreadcrumbsModule::OnEnteredForeground) });
 		}
 
-		if (bEnsures)
+#if PLATFORM_WINDOWS && !BUGSPLAT_UE_AT_LEAST(5, 8)
+		// These crash handlers collect the breadcrumb file right after these broadcasts, and its writer can be up to 50 ms behind.
+		Handles.Add({ &FCoreDelegates::OnHandleSystemError, FCoreDelegates::OnHandleSystemError.AddStatic(&FBugSplatBreadcrumbs::FlushFile) });
+		bFlushOnEnsure = true;
+#endif
+		bRecordEnsures = bEnsures;
+
+		if (bEnsures || bFlushOnEnsure)
 		{
 #if BUGSPLAT_UE_AT_LEAST(5, 8)
 			EnsureHandle = FCoreDelegates::OnEnsureFailed.AddStatic(&FBugSplatBreadcrumbsModule::OnEnsureFailed);
@@ -364,7 +371,14 @@ private:
 #else
 	static void OnEnsureFailed()
 	{
-		BugSplatBreadcrumbs::Add(TEXT("Ensure failed"), TEXT("error"), EBugSplatBreadcrumbLevel::Error);
+		if (bRecordEnsures)
+		{
+			BugSplatBreadcrumbs::Add(TEXT("Ensure failed"), TEXT("error"), EBugSplatBreadcrumbLevel::Error);
+		}
+		if (bFlushOnEnsure)
+		{
+			FBugSplatBreadcrumbs::FlushFile();
+		}
 	}
 #endif
 
@@ -495,6 +509,8 @@ private:
 	FOutputDevice* LogDevice = nullptr;
 	TArray<TPair<FSimpleMulticastDelegate*, FDelegateHandle>> Handles;
 	FDelegateHandle EnsureHandle;
+	static inline bool bRecordEnsures = false;
+	static inline bool bFlushOnEnsure = false;
 	FDelegateHandle PreLoadMapHandle;
 	FDelegateHandle PostLoadMapHandle;
 	FDelegateHandle LevelAddedHandle;
