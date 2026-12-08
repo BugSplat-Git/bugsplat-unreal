@@ -352,7 +352,8 @@ void FBugSplatRuntimeModule::AddReplayToCrashContext()
 
 #if WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))
 	// The writer's buffer API appends its own extension, so the buffer is written out at crash time and moved in under its own name.
-	ReplayCrashPath = FPaths::Combine(ReplayModule.GetDirectory(), FBugSplatReplayModule::GetReplayFileName());
+	// One folder per process, so two instances crashing at once never move each other's copy.
+	ReplayCrashPath = FPaths::Combine(ReplayModule.GetDirectory(), TEXT("Report"), FString::FromInt(FPlatformProcess::GetCurrentProcessId()), FBugSplatReplayModule::GetReplayFileName());
 	bReplayOnEnsures = BugSplatEditorSettings->bReplayOnEnsures;
 	ReplayCrashContextHandle = FGenericCrashContext::OnAdditionalCrashContextDelegate().AddLambda([this](FCrashContextExtendedWriter& Writer)
 	{
@@ -381,14 +382,21 @@ void FBugSplatRuntimeModule::AddReplayToCrashContext()
 			return;
 		}
 
+		IPlatformFile& PlatformFile = IPlatformFile::GetPlatformPhysical();
+		const FString Directory = FPaths::GetPath(ReplayCrashPath);
+		if (!PlatformFile.CreateDirectoryTree(*Directory))
 		{
-			TUniquePtr<IFileHandle> File(IPlatformFile::GetPlatformPhysical().OpenWrite(*ReplayCrashPath));
+			return;
+		}
+		{
+			TUniquePtr<IFileHandle> File(PlatformFile.OpenWrite(*ReplayCrashPath));
 			if (!File || !File->Write(static_cast<const uint8*>(Buffer), Replay.GetReplayBufferSize()))
 			{
 				return;
 			}
 		}
 		Writer.MoveFile(*ReplayCrashPath);
+		PlatformFile.DeleteDirectory(*Directory);
 	});
 #elif PLATFORM_WINDOWS && ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 6
 	const FString Path = ReplayModule.EnableReplayFile();
