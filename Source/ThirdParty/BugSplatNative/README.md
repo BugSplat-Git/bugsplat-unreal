@@ -8,7 +8,7 @@
 | `Mac/` | `libbugsplat.dylib`, `BugSplatMonitor`, `BugSplatReporter.app/`, `theme/` (sign them with the app) |
 | `Linux/` | `libbugsplat.so`, `BugSplatMonitor`, `BugSplatReporter`, `theme/` (keep them executable) |
 
-`Win64/` in this repository was built from bugsplat-native `feat/m1-core` (9.0.0-dev). Populate the others from a bugsplat-native release:
+`Win64/` in this repository is a 10.0.0-dev pre-release build of bugsplat-native. Populate the others from a bugsplat-native release:
 
 ```
 pwsh Source/Scripts/fetch-bugsplat-native.ps1 -Version 9.0.0 -Platform all
