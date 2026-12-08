@@ -179,9 +179,8 @@ public:
 	{
 		using namespace BugSplatBreadcrumbs;
 
-		if (!ReadBool(TEXT("bEnableBreadcrumbs"), true))
+		if (!ReadEnabledSetting())
 		{
-			SetEnabled(false);
 			return;
 		}
 		bStarted = true;

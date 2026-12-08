@@ -51,18 +51,19 @@ public:
 	 */
 	static FBugSplatBeforeAddBreadcrumb OnBeforeAdd;
 
-	/** True once anything has been added. */
+	/** True once anything has been added. False when disabled. */
 	static bool HasEntries();
 
 	/** File name the buffer must have in a crash report. */
 	static const TCHAR* GetFileName();
 
-	/** False when breadcrumbs are turned off in the project settings. */
+	/** False when breadcrumbs are turned off in the project settings. Reads the setting itself, so it is correct before the plugin's modules have started. */
 	static bool IsEnabled();
 
 	/**
-	 * The breadcrumb buffer. It stays at this address and is never freed while the process runs, and it is
-	 * self-validating, so a crash handler can copy it raw at any moment without locking.
+	 * The breadcrumb buffer. It is never freed while the process runs, and it is self-validating, so a crash
+	 * handler can copy it raw at any moment without locking. Call this when copying: EnableFile can move the
+	 * buffer into the file once. Null when disabled.
 	 */
 	static const void* GetBuffer();
 	static int64 GetBufferSize();
@@ -70,16 +71,24 @@ public:
 	/** Absolute path of the directory used for the breadcrumb file, when one is needed. */
 	static FString GetDirectory();
 
+	/** Use a different directory for the breadcrumb file. Call before EnableFile. Returns false if the directory can't be created or the file is already enabled. */
+	static bool SetDirectory(const FString& Directory);
+
 	/**
 	 * For crash handlers that can only attach files: keep one copy of the buffer on disk, named
-	 * GetFileName(), in GetDirectory(). A background thread brings it up to date shortly after each change,
-	 * so adding a breadcrumb never waits on the disk. Returns its absolute path, or an empty string when
+	 * GetFileName(), in GetDirectory(). On UE 5.6 and later the buffer moves into a writable mapping of the
+	 * file, so the file is current after every entry with no disk write per call. Elsewhere, or if mapping
+	 * fails, a background thread brings the file up to date shortly after each change; call FlushFile from
+	 * a crash handler to bring it fully up to date. Returns its absolute path, or an empty string when
 	 * disabled or the file can't be written.
 	 *
 	 * With PreserveExistingSeconds > 0, a file left by the previous run is not touched for that long, for
 	 * crash reporters that upload the previous run's attachments after the next launch.
 	 */
 	static FString EnableFile(float PreserveExistingSeconds = 0.0f);
+
+	/** Write the whole buffer to the file now, without locking. Does nothing when the file is mapped or not enabled. */
+	static void FlushFile();
 };
 
 UCLASS()

@@ -391,7 +391,10 @@ void FBugSplatRuntimeModule::AddAttachmentsToCrashContext()
 	}
 	if (bBreadcrumbs)
 	{
-		BreadcrumbsCrashPath = FPaths::Combine(FBugSplatBreadcrumbs::GetDirectory(), FBugSplatBreadcrumbs::GetFileName());
+		// A separate folder, so a file enabled with EnableFile is never truncated or moved.
+		const FString ReportDirectory = FPaths::Combine(FBugSplatBreadcrumbs::GetDirectory(), TEXT("Report"));
+		IFileManager::Get().MakeDirectory(*ReportDirectory, true);
+		BreadcrumbsCrashPath = FPaths::Combine(ReportDirectory, FBugSplatBreadcrumbs::GetFileName());
 	}
 	bReplayOnEnsures = BugSplatEditorSettings->bReplayOnEnsures;
 	bBreadcrumbsOnEnsures = BugSplatEditorSettings->bBreadcrumbsOnEnsures;

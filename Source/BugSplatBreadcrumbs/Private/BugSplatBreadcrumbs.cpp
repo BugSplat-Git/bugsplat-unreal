@@ -9,6 +9,8 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformFileManager.h"
 #include "HAL/PlatformProcess.h"
+#include "Async/MappedFileHandle.h"
+#include "Misc/ConfigCacheIni.h"
 #include "HAL/Runnable.h"
 #include "HAL/RunnableThread.h"
 #include "Misc/Paths.h"
@@ -32,39 +34,53 @@ namespace BugSplatBreadcrumbs
 
 	struct FState
 	{
-		uint8* Blob = nullptr;
+		// Crash handlers read this memory raw at any time, so it is never freed. It moves once, into the file mapping.
+		std::atomic<uint8*> Blob{ nullptr };
 		int64 Size = 0;
 		uint32 SlotsOffset[LaneCount] = {};
 		FCriticalSection Locks[LaneCount];
 		uint64 Dirty[LaneCount][DirtyWords] = {};
 		std::atomic<bool> bEnabled{ true };
+		std::atomic<bool> bSettingRead{ false };
+		std::atomic<bool> bMapped{ false };
 		std::atomic<FFileWriter*> File{ nullptr };
+		FCriticalSection FileLock;
+		FString FilePath;
+		FString Directory;
 
 		FState()
 		{
-			const bsb1_lane_config Lanes[LaneCount] = {
-				{ BSB1_KIND_BREADCRUMBS, SlotCounts[BreadcrumbLane], SlotSize },
-				{ BSB1_KIND_LOGS, SlotCounts[LogLane], SlotSize },
-			};
-			Size = int64(bsb1_size(Lanes, LaneCount));
-
-			uint8 SessionId[16];
-			FBugSplatSessionClock::GetSessionId(SessionId);
-
-			// Crash handlers read this memory raw at any time, so it is never moved or freed.
-			Blob = static_cast<uint8*>(FMemory::Malloc(Size, 64));
-			bsb1_init(Blob, size_t(Size), Lanes, LaneCount, FBugSplatSessionClock::GetSessionStart(), "unreal", BUGSPLAT_BREADCRUMBS_SDK_VERSION, SessionId);
+			Size = int64(bsb1_size(Lanes(), LaneCount));
+			uint8* Memory = static_cast<uint8*>(FMemory::Malloc(Size, 64));
+			Init(Memory);
+			Blob.store(Memory);
 
 			for (uint32 Lane = 0; Lane < LaneCount; ++Lane)
 			{
-				FMemory::Memcpy(&SlotsOffset[Lane], Blob + BSB1_HEADER_SIZE + BSB1_LANE_ENTRY_SIZE * Lane + 12, sizeof(uint32));
+				FMemory::Memcpy(&SlotsOffset[Lane], Memory + BSB1_HEADER_SIZE + BSB1_LANE_ENTRY_SIZE * Lane + 12, sizeof(uint32));
 			}
+		}
+
+		static const bsb1_lane_config* Lanes()
+		{
+			static const bsb1_lane_config Config[LaneCount] = {
+				{ BSB1_KIND_BREADCRUMBS, SlotCounts[BreadcrumbLane], SlotSize },
+				{ BSB1_KIND_LOGS, SlotCounts[LogLane], SlotSize },
+			};
+			return Config;
+		}
+
+		void Init(uint8* Memory) const
+		{
+			uint8 SessionId[16];
+			FBugSplatSessionClock::GetSessionId(SessionId);
+			bsb1_init(Memory, size_t(Size), Lanes(), LaneCount, FBugSplatSessionClock::GetSessionStart(), "unreal", BUGSPLAT_BREADCRUMBS_SDK_VERSION, SessionId);
 		}
 
 		uint32 LastWritten(uint32 Lane) const
 		{
 			uint32 Written;
-			FMemory::Memcpy(&Written, Blob + BSB1_HEADER_SIZE + BSB1_LANE_ENTRY_SIZE * Lane + 20, sizeof(uint32));
+			FMemory::Memcpy(&Written, Blob.load() + BSB1_HEADER_SIZE + BSB1_LANE_ENTRY_SIZE * Lane + 20, sizeof(uint32));
 			return Written;
 		}
 	};
@@ -87,12 +103,33 @@ namespace BugSplatBreadcrumbs
 
 		bool Start()
 		{
-			if (PreserveUntil == 0.0 && !WriteWhole())
+			if (PreserveUntil == 0.0)
 			{
-				return false;
+				if (MapFile(Path))
+				{
+					return true;
+				}
+				if (!WriteWhole())
+				{
+					return false;
+				}
 			}
 			Thread = FRunnableThread::Create(this, TEXT("BugSplatBreadcrumbsFile"), 0, TPri_BelowNormal);
 			return Thread != nullptr;
+		}
+
+		void WriteNow()
+		{
+			if (PreserveUntil > FPlatformTime::Seconds())
+			{
+				return;
+			}
+			FState& S = State();
+			TUniquePtr<IFileHandle> File(FPlatformFileManager::Get().GetPlatformFile().OpenWrite(*Path, true, false));
+			if (File && File->Seek(0))
+			{
+				File->Write(S.Blob.load(), S.Size);
+			}
 		}
 
 		void Wake()
@@ -109,8 +146,12 @@ namespace BugSplatBreadcrumbs
 			{
 				WakeEvent->Wait(FMath::Max(1, int32((PreserveUntil - FPlatformTime::Seconds()) * 1000.0)));
 			}
-			if (PreserveUntil > 0.0)
+			if (PreserveUntil > 0.0 && !bStopping)
 			{
+				if (MapFile(Path))
+				{
+					return 0;
+				}
 				WriteWhole();
 			}
 
@@ -144,6 +185,49 @@ namespace BugSplatBreadcrumbs
 		}
 
 	private:
+		static bool MapFile(const FString& FilePath)
+		{
+			// Windows crash reporting moves AddFile files into the report, which a mapping without delete sharing blocks.
+#if BUGSPLAT_UE_AT_LEAST(5, 6) && !PLATFORM_WINDOWS
+			FState& S = State();
+			IPlatformFile& PlatformFile = IPlatformFile::GetPlatformPhysical();
+			{
+				TUniquePtr<IFileHandle> File(PlatformFile.OpenWrite(*FilePath, false, false));
+				if (!File || !File->Write(S.Blob.load(), S.Size))
+				{
+					return false;
+				}
+			}
+
+			FOpenMappedResult Result = PlatformFile.OpenMappedEx(*FilePath, IPlatformFile::EOpenReadFlags::AllowWrite, S.Size);
+			if (Result.HasError())
+			{
+				return false;
+			}
+			TUniquePtr<IMappedFileHandle> Handle = Result.StealValue();
+			TUniquePtr<IMappedFileRegion> Region(Handle ? Handle->MapRegion(0, S.Size, FFileMappingFlags(EMappedFileFlags::EFileWritable)) : nullptr);
+			if (!Region || Region->GetMappedSize() != S.Size)
+			{
+				return false;
+			}
+
+			uint8* Mapped = const_cast<uint8*>(Region->GetMappedPtr());
+			{
+				FScopeLock BreadcrumbLock(&S.Locks[BreadcrumbLane]);
+				FScopeLock LogLock(&S.Locks[LogLane]);
+				FMemory::Memcpy(Mapped, S.Blob.load(), S.Size);
+				S.Blob.store(Mapped);
+				S.bMapped = true;
+			}
+			// The ring lives in the mapping for the rest of the process, so neither is ever closed.
+			Region.Release();
+			Handle.Release();
+			return true;
+#else
+			return false;
+#endif
+		}
+
 		bool TakeDirty(uint64 (&Out)[LaneCount][DirtyWords])
 		{
 			FState& S = State();
@@ -169,7 +253,7 @@ namespace BugSplatBreadcrumbs
 
 			FState& S = State();
 			TUniquePtr<IFileHandle> File(FPlatformFileManager::Get().GetPlatformFile().OpenWrite(*Path, false, false));
-			return File && File->Write(S.Blob, S.Size);
+			return File && File->Write(S.Blob.load(), S.Size);
 		}
 
 		void WriteChanges()
@@ -197,6 +281,7 @@ namespace BugSplatBreadcrumbs
 			}
 
 			// A slot copied while it is being rewritten fails its checksum, and is marked dirty again by that write.
+			const uint8* Blob = S.Blob.load();
 			for (uint32 Lane = 0; Lane < LaneCount; ++Lane)
 			{
 				for (uint32 Slot = 0; Slot < SlotCounts[Lane]; ++Slot)
@@ -204,7 +289,7 @@ namespace BugSplatBreadcrumbs
 					if (Dirty[Lane][Slot / 64] & (uint64(1) << (Slot % 64)))
 					{
 						const int64 Offset = int64(S.SlotsOffset[Lane]) + int64(Slot) * SlotSize;
-						if (!File->Seek(Offset) || !File->Write(S.Blob + Offset, SlotSize))
+						if (!File->Seek(Offset) || !File->Write(Blob + Offset, SlotSize))
 						{
 							return;
 						}
@@ -215,7 +300,7 @@ namespace BugSplatBreadcrumbs
 			const int64 LaneTable = BSB1_HEADER_SIZE;
 			if (File->Seek(LaneTable))
 			{
-				File->Write(S.Blob + LaneTable, BSB1_LANE_ENTRY_SIZE * LaneCount);
+				File->Write(Blob + LaneTable, BSB1_LANE_ENTRY_SIZE * LaneCount);
 			}
 		}
 
@@ -397,7 +482,7 @@ namespace BugSplatBreadcrumbs
 			Lock.Lock();
 		}
 
-		const int Result = bsb1_add(S.Blob, Lane, Time, LevelValue, CategoryUtf8, CategoryLength, MessageUtf8, MessageLength, DataUtf8, DataLength, 1);
+		const int Result = bsb1_add(S.Blob.load(std::memory_order_relaxed), Lane, Time, LevelValue, CategoryUtf8, CategoryLength, MessageUtf8, MessageLength, DataUtf8, DataLength, 1);
 		if (Result >= 0)
 		{
 			const uint32 Slot = (S.LastWritten(Lane) - 1) % SlotCounts[Lane];
@@ -405,7 +490,7 @@ namespace BugSplatBreadcrumbs
 		}
 		Lock.Unlock();
 
-		if (Result >= 0 && !GIsCriticalError)
+		if (Result >= 0 && !GIsCriticalError && !S.bMapped.load(std::memory_order_relaxed))
 		{
 			if (FFileWriter* File = S.File.load())
 			{
@@ -416,7 +501,31 @@ namespace BugSplatBreadcrumbs
 
 	void SetEnabled(bool bEnabled)
 	{
-		State().bEnabled = bEnabled;
+		FState& S = State();
+		S.bSettingRead = true;
+		if (bEnabled || !S.bEnabled.exchange(false))
+		{
+			S.bEnabled = bEnabled;
+			return;
+		}
+
+		// Entries recorded before the setting could be read must not reach a report.
+		FScopeLock BreadcrumbLock(&S.Locks[BreadcrumbLane]);
+		FScopeLock LogLock(&S.Locks[LogLane]);
+		S.Init(S.Blob.load());
+		FMemory::Memzero(S.Dirty, sizeof(S.Dirty));
+	}
+
+	bool ReadEnabledSetting()
+	{
+		FState& S = State();
+		if (!S.bSettingRead.load(std::memory_order_acquire) && GConfig && GConfig->IsReadyForUse())
+		{
+			bool bValue = true;
+			GConfig->GetBool(TEXT("/Script/BugSplatRuntime.BugSplatEditorSettings"), TEXT("bEnableBreadcrumbs"), bValue, GEngineIni);
+			SetEnabled(bValue);
+		}
+		return S.bEnabled;
 	}
 
 	static thread_local bool bInBeforeAdd = false;
@@ -445,7 +554,12 @@ namespace BugSplatBreadcrumbs
 
 	void AddBreadcrumb(FStringView Message, FStringView Category, EBugSplatBreadcrumbLevel Level, const TMap<FString, FString>* Data)
 	{
-		if (!State().bEnabled.load(std::memory_order_relaxed))
+		FState& S = State();
+		if (!S.bSettingRead.load(std::memory_order_relaxed) && IsInGameThread())
+		{
+			ReadEnabledSetting();
+		}
+		if (!S.bEnabled.load(std::memory_order_relaxed))
 		{
 			return;
 		}
@@ -498,50 +612,75 @@ const TCHAR* FBugSplatBreadcrumbs::GetFileName()
 
 bool FBugSplatBreadcrumbs::IsEnabled()
 {
-	return BugSplatBreadcrumbs::State().bEnabled;
+	return BugSplatBreadcrumbs::ReadEnabledSetting();
 }
 
 bool FBugSplatBreadcrumbs::HasEntries()
 {
+	if (!IsEnabled())
+	{
+		return false;
+	}
 	const BugSplatBreadcrumbs::FState& S = BugSplatBreadcrumbs::State();
 	return S.LastWritten(BugSplatBreadcrumbs::BreadcrumbLane) > 0 || S.LastWritten(BugSplatBreadcrumbs::LogLane) > 0;
 }
 
 const void* FBugSplatBreadcrumbs::GetBuffer()
 {
-	return BugSplatBreadcrumbs::State().Blob;
+	return IsEnabled() ? BugSplatBreadcrumbs::State().Blob.load() : nullptr;
 }
 
 int64 FBugSplatBreadcrumbs::GetBufferSize()
 {
-	return BugSplatBreadcrumbs::State().Size;
+	return IsEnabled() ? BugSplatBreadcrumbs::State().Size : 0;
 }
 
 FString FBugSplatBreadcrumbs::GetDirectory()
 {
-	const FString Directory = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("BugSplat"), TEXT("Breadcrumbs"));
+	BugSplatBreadcrumbs::FState& S = BugSplatBreadcrumbs::State();
+	FString Directory;
+	{
+		FScopeLock Lock(&S.FileLock);
+		Directory = S.Directory;
+	}
+	if (Directory.IsEmpty())
+	{
+		Directory = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("BugSplat"), TEXT("Breadcrumbs"));
+	}
 	IFileManager::Get().MakeDirectory(*Directory, true);
 	return IFileManager::Get().ConvertToAbsolutePathForExternalAppForWrite(*Directory);
+}
+
+bool FBugSplatBreadcrumbs::SetDirectory(const FString& Directory)
+{
+	BugSplatBreadcrumbs::FState& S = BugSplatBreadcrumbs::State();
+	FScopeLock Lock(&S.FileLock);
+	if (!S.FilePath.IsEmpty() || !IFileManager::Get().MakeDirectory(*Directory, true))
+	{
+		return false;
+	}
+	S.Directory = Directory;
+	return true;
 }
 
 FString FBugSplatBreadcrumbs::EnableFile(float PreserveExistingSeconds)
 {
 	using namespace BugSplatBreadcrumbs;
 
-	static FCriticalSection EnableLock;
-	FScopeLock Lock(&EnableLock);
-
-	FState& S = State();
-	const FString Path = FPaths::Combine(GetDirectory(), GetFileName());
-	if (!S.bEnabled)
+	if (!IsEnabled())
 	{
 		return FString();
 	}
-	if (S.File.load())
+
+	FState& S = State();
+	const FString Directory = GetDirectory();
+	FScopeLock Lock(&S.FileLock);
+	if (!S.FilePath.IsEmpty())
 	{
-		return Path;
+		return S.FilePath;
 	}
 
+	const FString Path = FPaths::Combine(Directory, GetFileName());
 	FFileWriter* Writer = new FFileWriter(Path, PreserveExistingSeconds);
 	if (!Writer->Start())
 	{
@@ -549,7 +688,21 @@ FString FBugSplatBreadcrumbs::EnableFile(float PreserveExistingSeconds)
 		return FString();
 	}
 	S.File = Writer;
+	S.FilePath = Path;
 	return Path;
+}
+
+void FBugSplatBreadcrumbs::FlushFile()
+{
+	BugSplatBreadcrumbs::FState& S = BugSplatBreadcrumbs::State();
+	if (S.bMapped)
+	{
+		return;
+	}
+	if (BugSplatBreadcrumbs::FFileWriter* Writer = S.File.load())
+	{
+		Writer->WriteNow();
+	}
 }
 
 void UBugSplatBreadcrumbs::AddBreadcrumb(const FString& Message, const FString& Category, EBugSplatBreadcrumbLevel Level, const TMap<FString, FString>& Data)
