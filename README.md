@@ -358,7 +358,7 @@ SBugSplatFeedbackDialog::Show();
 
 ### Custom Feedback Dialog
 
-If you'd prefer to build your own feedback UI, you can call `UBugSplatFeedback::PostFeedback` directly from Blueprint or C++. It handles the HTTP submission, crash context attributes, and file attachments for you — just provide a title, optional description, and optional file paths:
+If you'd prefer to build your own feedback UI, you can call `UBugSplatFeedback::PostFeedback` directly from Blueprint or C++. It handles the HTTP submission, crash context attributes, and file attachments for you. The first argument is the group: the category the feedback is filed under, such as `Bug`, `Friction`, `Configuration`, or `Idea`. Put the specifics of one report in the description, and pass file paths to attach files:
 
 ```cpp
 #include "BugSplatFeedback.h"
@@ -366,7 +366,7 @@ If you'd prefer to build your own feedback UI, you can call `UBugSplatFeedback::
 // Submit feedback with the Unreal log attached
 TArray<FString> Attachments;
 Attachments.Add(UBugSplatFeedback::GetLogFilePath());
-UBugSplatFeedback::PostFeedback(TEXT("My feedback title"), TEXT("Details here"), Attachments);
+UBugSplatFeedback::PostFeedback(TEXT("Bug"), TEXT("The Save button does nothing after I rename a file."), Attachments, TEXT(""), TEXT(""), TEXT(""), TMap<FString, FString>());
 ```
 
 For C++ callers that need to handle success or failure, use `PostFeedbackWithCallback`:
@@ -375,7 +375,7 @@ For C++ callers that need to handle success or failure, use `PostFeedbackWithCal
 #include "BugSplatFeedback.h"
 
 UBugSplatFeedback::PostFeedbackWithCallback(
-    TEXT("My feedback title"), TEXT("Details here"), Attachments,
+    TEXT("Bug"), TEXT("The Save button does nothing after I rename a file."), Attachments,
     TEXT(""), TEXT(""), TEXT(""), TMap<FString, FString>(),
     FBugSplatFeedbackComplete::CreateLambda([](bool bSuccess, int32 HttpStatusCode)
     {
@@ -402,7 +402,7 @@ See [`BugSplatFeedback.h`](Source/BugSplatRuntime/Public/BugSplatFeedback.h) for
 | `database` | Yes | Your BugSplat database name (from plugin settings) |
 | `appName` | Yes | Application name (from plugin settings) |
 | `appVersion` | Yes | Application version (from plugin settings) |
-| `title` | Yes | Brief summary of the feedback |
+| `title` | Yes | The group the feedback is filed under (the `Group` parameter) |
 | `description` | No | Additional details |
 | `attributes` | No | JSON string of crash context metadata (included automatically) |
 | `user` | No | Username of the person submitting feedback |
