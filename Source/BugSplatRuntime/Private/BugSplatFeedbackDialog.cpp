@@ -59,24 +59,24 @@ void SBugSplatFeedbackDialog::Construct(const FArguments& InArgs)
 						.ColorAndOpacity(FSlateColor(FLinearColor::White))
 					]
 
-					// Subject label
+					// Group label
 					+ SVerticalBox::Slot()
 					.AutoHeight()
 					.Padding(0, 0, 0, 4)
 					[
 						SNew(STextBlock)
-						.Text(FText::FromString(TEXT("Subject")))
+						.Text(FText::FromString(TEXT("Group")))
 						.Font(FCoreStyle::GetDefaultFontStyle("Regular", 10))
 						.ColorAndOpacity(FSlateColor(FLinearColor(0.7f, 0.7f, 0.7f)))
 					]
 
-					// Subject input
+					// Group input
 					+ SVerticalBox::Slot()
 					.AutoHeight()
 					.Padding(0, 0, 0, 12)
 					[
-						SAssignNew(SubjectField, SEditableTextBox)
-						.HintText(FText::FromString(TEXT("Brief summary of your feedback")))
+						SAssignNew(GroupField, SEditableTextBox)
+						.HintText(FText::FromString(TEXT("e.g. Bug, Friction, UX (Menus)")))
 					]
 
 					// Description label
@@ -230,14 +230,14 @@ FReply SBugSplatFeedbackDialog::OnMouseButtonDown(const FGeometry& MyGeometry, c
 
 FReply SBugSplatFeedbackDialog::OnSubmitClicked()
 {
-	FString Subject = SubjectField.IsValid() ? SubjectField->GetText().ToString() : TEXT("");
+	FString Group = GroupField.IsValid() ? GroupField->GetText().ToString() : TEXT("");
 	FString Description = DescriptionField.IsValid() ? DescriptionField->GetText().ToString() : TEXT("");
 
-	if (Subject.IsEmpty())
+	if (Group.IsEmpty())
 	{
 		if (StatusText.IsValid())
 		{
-			StatusText->SetText(FText::FromString(TEXT("Subject is required")));
+			StatusText->SetText(FText::FromString(TEXT("Group is required")));
 			StatusText->SetColorAndOpacity(FSlateColor(FLinearColor(0.9f, 0.3f, 0.3f)));
 			StatusText->SetVisibility(EVisibility::Visible);
 		}
@@ -272,7 +272,7 @@ FReply SBugSplatFeedbackDialog::OnSubmitClicked()
 		}
 	});
 
-	UBugSplatFeedback::PostFeedbackWithCallback(Subject, Description, Attachments, TEXT(""), TEXT(""), TEXT(""), TMap<FString, FString>(), OnComplete);
+	UBugSplatFeedback::PostFeedbackWithCallback(Group, Description, Attachments, TEXT(""), TEXT(""), TEXT(""), TMap<FString, FString>(), OnComplete);
 	return FReply::Handled();
 }
 

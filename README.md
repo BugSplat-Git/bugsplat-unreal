@@ -331,7 +331,7 @@ BugSplat includes a built-in user feedback dialog that lets players submit feedb
 
 ### Built-in Feedback Dialog
 
-The plugin provides a ready-to-use feedback dialog with subject and description fields. To add it to your game:
+The plugin provides a ready-to-use feedback dialog with group and description fields. To add it to your game:
 
 1. Open any Widget Blueprint (e.g., your HUD or main menu).
 2. Add a **Button** widget and position it where you'd like the feedback trigger to appear.
@@ -340,9 +340,9 @@ The plugin provides a ready-to-use feedback dialog with subject and description 
 
 When a player clicks the button, a modal dialog appears with:
 
-- **Subject** (required) — a single-line text field for a brief summary
-- **Description** (optional) — a multi-line text area for additional details
-- **Include application logs** (checkbox, on by default) — attaches the Unreal Engine log file to the feedback report
+- **Group** (required): a single-line text field for the category the feedback is filed under, such as `Bug`, `Friction`, or `UX (Menus)`
+- **Description** (optional): a multi-line text area for the specifics of the report
+- **Include application logs** (checkbox, on by default): attaches the Unreal Engine log file to the feedback report
 
 After submitting, a confirmation message is displayed briefly before the dialog closes automatically. The feedback is posted to your BugSplat database using the Database, Application, and Version values from your plugin settings.
 
@@ -358,7 +358,7 @@ SBugSplatFeedbackDialog::Show();
 
 ### Custom Feedback Dialog
 
-If you'd prefer to build your own feedback UI, you can call `UBugSplatFeedback::PostFeedback` directly from Blueprint or C++. It handles the HTTP submission, crash context attributes, and file attachments for you — just provide a title, optional description, and optional file paths:
+If you'd prefer to build your own feedback UI, you can call `UBugSplatFeedback::PostFeedback` directly from Blueprint or C++. It handles the HTTP submission, crash context attributes, and file attachments for you. The first argument is the group: the category the feedback is filed under, such as `Bug`, `Friction`, `Configuration`, or `Idea`. Put the specifics of one report in the description, and pass file paths to attach files:
 
 ```cpp
 #include "BugSplatFeedback.h"
@@ -366,7 +366,7 @@ If you'd prefer to build your own feedback UI, you can call `UBugSplatFeedback::
 // Submit feedback with the Unreal log attached
 TArray<FString> Attachments;
 Attachments.Add(UBugSplatFeedback::GetLogFilePath());
-UBugSplatFeedback::PostFeedback(TEXT("My feedback title"), TEXT("Details here"), Attachments);
+UBugSplatFeedback::PostFeedback(TEXT("Bug"), TEXT("The Save button does nothing after I rename a file."), Attachments, TEXT(""), TEXT(""), TEXT(""), TMap<FString, FString>());
 ```
 
 For C++ callers that need to handle success or failure, use `PostFeedbackWithCallback`:
@@ -375,7 +375,7 @@ For C++ callers that need to handle success or failure, use `PostFeedbackWithCal
 #include "BugSplatFeedback.h"
 
 UBugSplatFeedback::PostFeedbackWithCallback(
-    TEXT("My feedback title"), TEXT("Details here"), Attachments,
+    TEXT("Bug"), TEXT("The Save button does nothing after I rename a file."), Attachments,
     TEXT(""), TEXT(""), TEXT(""), TMap<FString, FString>(),
     FBugSplatFeedbackComplete::CreateLambda([](bool bSuccess, int32 HttpStatusCode)
     {
@@ -402,7 +402,7 @@ See [`BugSplatFeedback.h`](Source/BugSplatRuntime/Public/BugSplatFeedback.h) for
 | `database` | Yes | Your BugSplat database name (from plugin settings) |
 | `appName` | Yes | Application name (from plugin settings) |
 | `appVersion` | Yes | Application version (from plugin settings) |
-| `title` | Yes | Brief summary of the feedback |
+| `title` | Yes | The group the feedback is filed under (the `Group` parameter) |
 | `description` | No | Additional details |
 | `attributes` | No | JSON string of crash context metadata (included automatically) |
 | `user` | No | Username of the person submitting feedback |

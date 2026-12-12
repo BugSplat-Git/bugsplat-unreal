@@ -18,8 +18,8 @@ public:
 	 * Reads Database, Application, and Version from plugin settings.
 	 * Crash context attributes (engine, platform, CPU, GPU, memory, OS) are included automatically.
 	 *
-	 * @param Title              Required. Brief summary of the feedback.
-	 * @param Description        Optional. Additional details.
+	 * @param Group              Required. The category the feedback is filed under, such as "Bug", "Friction", "Configuration" or "Idea".
+	 * @param Description        Optional. The specifics of this report.
 	 * @param Attachments        Optional. Array of absolute file paths to attach to the report.
 	 * @param User               Optional. Username of the person submitting feedback.
 	 * @param Email              Optional. Email of the person submitting feedback.
@@ -27,10 +27,10 @@ public:
 	 * @param CustomAttributes   Optional. Key-value pairs merged with crash context attributes.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "BugSplat", meta = (AdvancedDisplay = "User,Email,AppKey,CustomAttributes"))
-	static void PostFeedback(const FString& Title, const FString& Description, const TArray<FString>& Attachments, const FString& User, const FString& Email, const FString& AppKey, const TMap<FString, FString>& CustomAttributes);
+	static void PostFeedback(const FString& Group, const FString& Description, const TArray<FString>& Attachments, const FString& User, const FString& Email, const FString& AppKey, const TMap<FString, FString>& CustomAttributes);
 
 	/** Same as PostFeedback but with a completion callback for C++ callers. */
-	static void PostFeedbackWithCallback(const FString& Title, const FString& Description, const TArray<FString>& Attachments, const FString& User, const FString& Email, const FString& AppKey, const TMap<FString, FString>& CustomAttributes, const FBugSplatFeedbackComplete& OnComplete);
+	static void PostFeedbackWithCallback(const FString& Group, const FString& Description, const TArray<FString>& Attachments, const FString& User, const FString& Email, const FString& AppKey, const TMap<FString, FString>& CustomAttributes, const FBugSplatFeedbackComplete& OnComplete);
 
 	/** Returns the full path to the current Unreal Engine log file. Useful for passing to PostFeedback Attachments. */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "BugSplat")
