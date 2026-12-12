@@ -331,7 +331,7 @@ BugSplat includes a built-in user feedback dialog that lets players submit feedb
 
 ### Built-in Feedback Dialog
 
-The plugin provides a ready-to-use feedback dialog with subject and description fields. To add it to your game:
+The plugin provides a ready-to-use feedback dialog with group and description fields. To add it to your game:
 
 1. Open any Widget Blueprint (e.g., your HUD or main menu).
 2. Add a **Button** widget and position it where you'd like the feedback trigger to appear.
@@ -340,9 +340,9 @@ The plugin provides a ready-to-use feedback dialog with subject and description 
 
 When a player clicks the button, a modal dialog appears with:
 
-- **Subject** (required) — a single-line text field for a brief summary
-- **Description** (optional) — a multi-line text area for additional details
-- **Include application logs** (checkbox, on by default) — attaches the Unreal Engine log file to the feedback report
+- **Group** (required): a single-line text field for the category the feedback is filed under, such as `Bug`, `Friction`, or `UX (Menus)`
+- **Description** (optional): a multi-line text area for the specifics of the report
+- **Include application logs** (checkbox, on by default): attaches the Unreal Engine log file to the feedback report
 
 After submitting, a confirmation message is displayed briefly before the dialog closes automatically. The feedback is posted to your BugSplat database using the Database, Application, and Version values from your plugin settings.
 
