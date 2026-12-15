@@ -386,7 +386,8 @@ static void MoveIntoCrashReport(FCrashContextExtendedWriter& Writer, const FStri
 }
 #endif
 
-#if PLATFORM_WINDOWS && ENGINE_MAJOR_VERSION == 5 && (ENGINE_MINOR_VERSION == 6 || ENGINE_MINOR_VERSION == 7)
+// The same condition as the file-backed branch in AddAttachmentsToCrashContext
+#if !(WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))) && PLATFORM_WINDOWS && ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 6
 // Root/Process/<process id>. Folders left by processes that have exited are removed first.
 static FString ProcessFolder(const FString& Root)
 {
