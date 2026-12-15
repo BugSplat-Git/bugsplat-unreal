@@ -206,6 +206,13 @@ FBugSplatReplayRecorder::~FBugSplatReplayRecorder()
 
 bool FBugSplatReplayRecorder::EnableFile(const FString& Path, float PreserveExistingSeconds)
 {
+	// A later call replaces a pending delayed write, so the destructor never misses a ticker holding this.
+	if (PreserveTickerHandle.IsValid())
+	{
+		FTSTicker::GetCoreTicker().RemoveTicker(PreserveTickerHandle);
+		PreserveTickerHandle.Reset();
+	}
+
 	if (PreserveExistingSeconds > 0.0f && FPlatformFileManager::Get().GetPlatformFile().FileExists(*Path))
 	{
 		PreserveTickerHandle = FTSTicker::GetCoreTicker().AddTicker(
