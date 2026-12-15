@@ -96,6 +96,8 @@ int bsr1_add_frame(void* blob, const void* frame, size_t length, uint16_t width,
   uint8_t* entry;
   uint8_t* payload;
   uint32_t* seq;
+  uint8_t next[BSR1_ENTRY_SIZE];
+  uint32_t crc;
   if (!b || !frame || length == 0 || memcmp(b, "BSREPLAY", 8) != 0) return BSR1_ERR_INVALID;
   slot_count = get_u32(b + 16);
   capacity = get_u32(b + 20);
@@ -107,6 +109,8 @@ int bsr1_add_frame(void* blob, const void* frame, size_t length, uint16_t width,
     uint32_t number = (get_u32(b + BSR1_HEADER_SIZE + BSR1_ENTRY_SIZE * i) + 1u) / 2u;
     if (number > last) last = number;
   }
+  /* The committed sequence k * 2 must stay above zero, so frame numbers stop at 2^31 - 1. */
+  if (last >= 0x7FFFFFFFu) return BSR1_ERR_FULL;
   k = last + 1u;
   s = (k - 1u) % slot_count;
   entry = b + BSR1_HEADER_SIZE + BSR1_ENTRY_SIZE * s;
@@ -115,16 +119,22 @@ int bsr1_add_frame(void* blob, const void* frame, size_t length, uint16_t width,
   old_length = get_u32(entry + 4);
   if (old_length > capacity) old_length = capacity;
 
+  /* The entry as it reads once committed. Its CRC covers bytes 0..7 (the even seq and the length),
+     bytes 12..31 and the payload, so a copy pairing the old seq with the new frame fails it. */
+  memset(next, 0, sizeof next);
+  put_u32(next + 0, k * 2u);
+  put_u32(next + 4, (uint32_t)length);
+  put_u16(next + 12, width);
+  put_u16(next + 14, height);
+  put_i64(next + 16, capture_time_us);
+  crc = bugsplat_ring_crc32(next, 8);
+  crc = bugsplat_ring_crc32_update(crc, next + 12, BSR1_ENTRY_SIZE - 12u);
+  put_u32(next + 8, bugsplat_ring_crc32_update(crc, frame, length));
+
   BSR1_STORE_SEQ_BEGIN(seq, k * 2u - 1u);
   memcpy(payload, frame, length);
   if (old_length > length) memset(payload + length, 0, old_length - length);
-  put_u32(entry + 4, (uint32_t)length);
-  put_u32(entry + 8, bugsplat_ring_crc32(payload, length));
-  put_u16(entry + 12, width);
-  put_u16(entry + 14, height);
-  put_i64(entry + 16, capture_time_us);
-  put_u32(entry + 24, 0);
-  put_u32(entry + 28, 0);
+  memcpy(entry + 4, next + 4, BSR1_ENTRY_SIZE - 4u);
   BSR1_STORE_SEQ_END(seq, k * 2u);
   return 0;
 }

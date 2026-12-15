@@ -50,19 +50,30 @@ static int64_t get_i64(const uint8_t* p) {
   return (int64_t)u;
 }
 
-uint32_t bugsplat_ring_crc32(const void* data, size_t size) {
+uint32_t bugsplat_ring_crc32_update(uint32_t crc, const void* data, size_t size) {
   static const uint32_t nibble[16] = {
       0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu, 0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
       0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu, 0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu};
   const uint8_t* p = (const uint8_t*)data;
-  uint32_t crc = 0xFFFFFFFFu;
   size_t i;
+  crc ^= 0xFFFFFFFFu;
   for (i = 0; i < size; ++i) {
     crc ^= p[i];
     crc = (crc >> 4) ^ nibble[crc & 15u];
     crc = (crc >> 4) ^ nibble[crc & 15u];
   }
   return crc ^ 0xFFFFFFFFu;
+}
+
+uint32_t bugsplat_ring_crc32(const void* data, size_t size) {
+  return bugsplat_ring_crc32_update(0, data, size);
+}
+
+/* A slot's CRC: its committed (even) seq, then bytes 8..used. */
+static uint32_t slot_crc(uint32_t seq, const uint8_t* slot, size_t used) {
+  uint8_t s[4];
+  put_u32(s, seq);
+  return bugsplat_ring_crc32_update(bugsplat_ring_crc32(s, 4), slot + 8, used - 8);
 }
 
 static uint32_t align_up(uint32_t value, uint32_t alignment) {
@@ -207,7 +218,7 @@ static int write_entry(uint8_t* b, uint32_t lane_index, entry_in in, int collaps
       BSB1_STORE_SEQ_BEGIN(last_seq, written * 2u - 1u);
       put_i64(last + 16, in.last_time_us);
       put_u32(last + 24, get_u32(last + 24) + 1u);
-      put_u32(last + 4, bugsplat_ring_crc32(last + 8, used - 8));
+      put_u32(last + 4, slot_crc(written * 2u, last, used));
       BSB1_STORE_SEQ_END(last_seq, written * 2u);
       return 1;
     }
@@ -232,7 +243,7 @@ static int write_entry(uint8_t* b, uint32_t lane_index, entry_in in, int collaps
   if (stored_message) memcpy(text + category_len, in.message, stored_message);
   if (data_len) memcpy(text + category_len + stored_message, in.data, data_len);
   memset(slot + used, 0, slot_size - used);
-  put_u32(slot + 4, bugsplat_ring_crc32(slot + 8, used - 8));
+  put_u32(slot + 4, slot_crc(k * 2u, slot, used));
 
   BSB1_STORE_SEQ_END(seq, k * 2u);
   /* One aligned store, so a crash mid-update never leaves a counter a reader could take for an empty lane. */
@@ -282,6 +293,7 @@ int bsb1_copy_entries(void* dst, const void* src) {
       uint32_t written = get_u32(lane + 20);
       uint32_t first = 1u;
       uint32_t k;
+      size_t used;
       if (get_u32(d + BSB1_HEADER_SIZE + BSB1_LANE_ENTRY_SIZE * i) != kind) continue;
       if (written > slot_count) first = written - slot_count + 1u;
       if (written - first + 1u > dst_count) first = written - dst_count + 1u;
@@ -301,8 +313,8 @@ int bsb1_copy_entries(void* dst, const void* src) {
         in.category = text;
         in.message = text + in.category_len;
         in.data = text + in.category_len + in.message_len;
-        if (in.level > BSB1_LEVEL_FATAL || BSB1_SLOT_HEADER_SIZE + in.category_len + in.message_len + in.data_len > slot_size)
-          continue;
+        used = BSB1_SLOT_HEADER_SIZE + in.category_len + in.message_len + in.data_len;
+        if (in.level > BSB1_LEVEL_FATAL || used > slot_size || slot_crc(k * 2u, slot, used) != get_u32(slot + 4)) continue;
         write_entry(d, i, in, 0);
         ++copied;
       }

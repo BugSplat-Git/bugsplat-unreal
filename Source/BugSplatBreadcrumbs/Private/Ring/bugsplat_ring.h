@@ -3,7 +3,15 @@
  * Self-contained C99: no dependency on the rest of the SDK, no allocation, no locks, no OS calls.
  * The caller owns the blob memory (64-byte aligned for BSB1, 4096 preferred for BSR1), keeps it at
  * one address while a crash handler may copy it, and serializes the calls that write to one blob.
- * A crash handler copies a blob raw at any time; readers validate it with the CRCs. */
+ * A crash handler copies a blob raw at any time; readers validate it with the CRCs.
+ *
+ * Every slot carries a sequence number, odd while it is written and even once committed, and a
+ * CRC-32 that covers the committed sequence number as well as the slot's other fields, so a copy
+ * that caught one slot's old sequence number next to its new contents fails the check:
+ *   BSB1 slot:      crc (slot bytes 4..7)  = CRC-32 of slot bytes 0..3 (seq) then bytes 8..used.
+ *   BSR1 directory: crc (entry bytes 8..11) = CRC-32 of entry bytes 0..7 (seq, length), then
+ *                   entry bytes 12..31 (width, height, capture time, reserved), then the payload.
+ * A reader keeps a slot only when its seq is even and non-zero and its CRC matches. */
 #ifndef BUGSPLAT_RING_H
 #define BUGSPLAT_RING_H
 
@@ -14,7 +22,9 @@
 extern "C" {
 #endif
 
+/* CRC-32 (IEEE, as zlib's crc32). _update continues `crc`, a previous result (0 to start), over more bytes. */
 uint32_t bugsplat_ring_crc32(const void* data, size_t size);
+uint32_t bugsplat_ring_crc32_update(uint32_t crc, const void* data, size_t size);
 
 /* ---- BSB1 breadcrumbs ---------------------------------------------------------------------- */
 
@@ -80,6 +90,7 @@ int bsb1_copy_entries(void* dst, const void* src);
 
 #define BSR1_ERR_INVALID (-1)
 #define BSR1_ERR_TOO_LARGE (-2)
+#define BSR1_ERR_FULL (-3)
 
 /* Bytes needed for a ring of this geometry, or 0 if it is not allowed. */
 size_t bsr1_size(uint32_t slot_count, uint32_t slot_capacity);
@@ -90,7 +101,8 @@ int bsr1_init(void* blob, size_t size, uint32_t slot_count, uint32_t slot_capaci
               const char* sdk_version, const uint8_t session_id[16]);
 
 /* Stores the next frame in the oldest slot. Returns 0 on success, BSR1_ERR_TOO_LARGE when the
- * frame is larger than a slot (nothing changes), BSR1_ERR_INVALID for bad arguments. */
+ * frame is larger than a slot (nothing changes), BSR1_ERR_FULL once 2^31 - 1 frames have been
+ * written and a sequence number would wrap (nothing changes), BSR1_ERR_INVALID for bad arguments. */
 int bsr1_add_frame(void* blob, const void* frame, size_t length, uint16_t width, uint16_t height,
                    int64_t capture_time_us);
 
