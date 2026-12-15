@@ -110,14 +110,20 @@ namespace BugSplatReplay
 		}
 	}
 
-	static uint32 Crc32(const uint8* Data, int64 Length)
+	// Continues Crc, a previous result (0 to start), over more bytes.
+	static uint32 Crc32Update(uint32 Crc, const uint8* Data, int64 Length)
 	{
-		uint32 Crc = 0xFFFFFFFFu;
+		Crc ^= 0xFFFFFFFFu;
 		for (int64 Index = 0; Index < Length; ++Index)
 		{
 			Crc = Crc32Table[(Crc ^ Data[Index]) & 0xFF] ^ (Crc >> 8);
 		}
 		return Crc ^ 0xFFFFFFFFu;
+	}
+
+	static uint32 Crc32(const uint8* Data, int64 Length)
+	{
+		return Crc32Update(0, Data, Length);
 	}
 
 	template <typename T>
@@ -550,12 +556,31 @@ void FBugSplatReplayRecorder::StoreFrame(const TArray64<uint8>& Jpeg, FIntPoint 
 		return;
 	}
 
+	// The committed sequence NextFrame * 2 must stay above zero, so frame numbers stop at 2^31 - 1.
+	if (NextFrame > 0x7FFFFFFFu)
+	{
+		return;
+	}
+
 	const uint32 Length = uint32(Jpeg.Num());
 	const uint32 Slot = uint32((NextFrame - 1) % Config.FrameCount);
 	uint8* Entry = Buffer + HeaderSize + EntrySize * Slot;
 	uint8* Payload = Buffer + DataOffset + uint64(Slot) * Config.SlotCapacity;
 	volatile int32* Seq = reinterpret_cast<volatile int32*>(Entry);
 	const uint32 OldLength = FMath::Min(Get<uint32>(Entry, 4), uint32(Config.SlotCapacity));
+
+	// The entry as it reads once committed. Its CRC covers bytes 0..7 (the even seq and the length),
+	// bytes 12..31 and the payload, so a copy pairing the old seq with the new frame fails it.
+	uint8 Next[EntrySize];
+	FMemory::Memzero(Next, sizeof(Next));
+	Put<uint32>(Next, 0, NextFrame * 2);
+	Put<uint32>(Next, 4, Length);
+	Put<uint16>(Next, 12, uint16(FrameSize.X));
+	Put<uint16>(Next, 14, uint16(FrameSize.Y));
+	Put<int64>(Next, 16, Timestamp);
+	uint32 Crc = Crc32(Next, 8);
+	Crc = Crc32Update(Crc, Next + 12, EntrySize - 12);
+	Put<uint32>(Next, 8, Crc32Update(Crc, Jpeg.GetData(), Length));
 
 	FPlatformAtomics::InterlockedExchange(Seq, int32(NextFrame * 2 - 1));
 	FPlatformMisc::MemoryBarrier();
@@ -566,11 +591,7 @@ void FBugSplatReplayRecorder::StoreFrame(const TArray64<uint8>& Jpeg, FIntPoint 
 		FMemory::Memzero(Payload + Length, OldLength - Length);
 	}
 
-	Put<uint32>(Entry, 4, Length);
-	Put<uint32>(Entry, 8, Crc32(Payload, Length));
-	Put<uint16>(Entry, 12, uint16(FrameSize.X));
-	Put<uint16>(Entry, 14, uint16(FrameSize.Y));
-	Put<int64>(Entry, 16, Timestamp);
+	FMemory::Memcpy(Entry + 4, Next + 4, EntrySize - 4);
 
 	FPlatformMisc::MemoryBarrier();
 	FPlatformAtomics::InterlockedExchange(Seq, int32(NextFrame * 2));
