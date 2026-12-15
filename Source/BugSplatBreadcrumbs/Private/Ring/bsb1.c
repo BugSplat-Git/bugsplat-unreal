@@ -235,7 +235,8 @@ static int write_entry(uint8_t* b, uint32_t lane_index, entry_in in, int collaps
   put_u32(slot + 4, bugsplat_ring_crc32(slot + 8, used - 8));
 
   BSB1_STORE_SEQ_END(seq, k * 2u);
-  put_u32(lane + 20, k);
+  /* One aligned store, so a crash mid-update never leaves a counter a reader could take for an empty lane. */
+  BSB1_STORE_SEQ_END((uint32_t*)(lane + 20), k);
   return 0;
 }
 

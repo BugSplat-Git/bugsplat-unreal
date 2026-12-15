@@ -76,8 +76,8 @@ public:
 
 	/**
 	 * For crash handlers that can only attach files: keep one copy of the buffer on disk, named
-	 * GetFileName(), in GetDirectory(). On UE 5.6 and later the buffer moves into a writable mapping of the
-	 * file, so the file is current after every entry with no disk write per call. Elsewhere, or if mapping
+	 * GetFileName(), in GetDirectory(). On UE 5.6 and later, except on Windows, the buffer moves into a writable
+	 * mapping of the file, so the file is current after every entry with no disk write per call. Elsewhere, or if mapping
 	 * fails, a background thread brings the file up to date shortly after each change; call FlushFile from
 	 * a crash handler to bring it fully up to date. Returns its absolute path, or an empty string when
 	 * disabled or the file can't be written.
@@ -87,7 +87,7 @@ public:
 	 */
 	static FString EnableFile(float PreserveExistingSeconds = 0.0f);
 
-	/** Write the whole buffer to the file now, without locking. Does nothing when the file is mapped or not enabled. */
+	/** Write the whole buffer to the file now, waiting at most 0.5 s for the background writer. Does nothing when the file is mapped or not enabled. */
 	static void FlushFile();
 };
 
