@@ -80,6 +80,7 @@ private:
 	std::atomic<bool> bRecording{ false };
 	std::atomic<bool> bPaused{ false };
 	std::atomic<bool> bCapturePaused{ false };
+	std::atomic<uint32> PauseGeneration{ 0 };
 	std::atomic<bool> bStopping{ false };
 	std::atomic<bool> bCrashing{ false };
 	std::atomic<bool> bCaptureRequested{ false };

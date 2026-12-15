@@ -320,6 +320,8 @@ void FBugSplatReplayRecorder::Stop()
 void FBugSplatReplayRecorder::SetPaused(bool bInPaused)
 {
 	bPaused = bInPaused;
+	// Each pause or resume starts a new generation, so only the latest resume can turn capture back on.
+	const uint32 Generation = ++PauseGeneration;
 	if (bInPaused)
 	{
 		bCapturePaused = true;
@@ -335,9 +337,9 @@ void FBugSplatReplayRecorder::SetPaused(bool bInPaused)
 
 	// Frames queued while paused are still ahead of this command in the render queue, so none of them is captured.
 	ENQUEUE_RENDER_COMMAND(BugSplatReplayResume)(
-		[this](FRHICommandListImmediate& RHICmdList)
+		[this, Generation](FRHICommandListImmediate& RHICmdList)
 		{
-			if (!bPaused)
+			if (PauseGeneration == Generation)
 			{
 				bCapturePaused = false;
 			}
