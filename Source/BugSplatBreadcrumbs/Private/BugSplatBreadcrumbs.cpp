@@ -554,10 +554,11 @@ namespace BugSplatBreadcrumbs
 	void SetEnabled(bool bEnabled)
 	{
 		FState& S = State();
-		S.bSettingRead = true;
+		// The flag is published only once the setting applies, so a reader that sees it never sees the default.
 		if (bEnabled || !S.bEnabled.exchange(false))
 		{
 			S.bEnabled = bEnabled;
+			S.bSettingRead.store(true, std::memory_order_release);
 			return;
 		}
 
@@ -566,6 +567,7 @@ namespace BugSplatBreadcrumbs
 		FScopeLock LogLock(&S.Locks[LogLane]);
 		S.Init(S.Blob.load());
 		FMemory::Memzero(S.Dirty, sizeof(S.Dirty));
+		S.bSettingRead.store(true, std::memory_order_release);
 	}
 
 	bool ReadEnabledSetting()
