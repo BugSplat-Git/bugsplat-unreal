@@ -616,7 +616,12 @@ namespace BugSplatBreadcrumbs
 			return;
 		}
 
-		if (!bInBeforeAdd && FBugSplatBreadcrumbs::OnBeforeAdd.IsBound())
+		// Entries added by the filter itself, its log lines included, would skip it, so they are dropped.
+		if (bInBeforeAdd)
+		{
+			return;
+		}
+		if (FBugSplatBreadcrumbs::OnBeforeAdd.IsBound())
 		{
 			Filter(BreadcrumbLane, Message, Category, Level, Data);
 			return;
@@ -633,7 +638,11 @@ namespace BugSplatBreadcrumbs
 		}
 
 		FNameBuilder CategoryText(Category);
-		if (!bInBeforeAdd && FBugSplatBreadcrumbs::OnBeforeAdd.IsBound())
+		if (bInBeforeAdd)
+		{
+			return;
+		}
+		if (FBugSplatBreadcrumbs::OnBeforeAdd.IsBound())
 		{
 			Filter(LogLane, FStringView(Message), CategoryText.ToView(), Level, nullptr);
 			return;

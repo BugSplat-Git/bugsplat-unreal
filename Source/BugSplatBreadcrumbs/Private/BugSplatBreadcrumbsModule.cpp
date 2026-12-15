@@ -8,6 +8,7 @@
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
+#include "GenericPlatform/GenericPlatformCrashContext.h"
 #include "GameFramework/GameStateBase.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/ConfigCacheIni.h"
@@ -209,7 +210,7 @@ public:
 			Handles.Add({ &FCoreDelegates::ApplicationHasEnteredForegroundDelegate, FCoreDelegates::ApplicationHasEnteredForegroundDelegate.AddStatic(&FBugSplatBreadcrumbsModule::OnEnteredForeground) });
 		}
 
-#if PLATFORM_WINDOWS && !BUGSPLAT_UE_AT_LEAST(5, 8)
+#if PLATFORM_WINDOWS && !(WITH_ADDITIONAL_CRASH_CONTEXTS && BUGSPLAT_UE_AT_LEAST(5, 8))
 		// These crash handlers collect the breadcrumb file right after these broadcasts, and its writer can be up to 50 ms behind.
 		Handles.Add({ &FCoreDelegates::OnHandleSystemError, FCoreDelegates::OnHandleSystemError.AddStatic(&FBugSplatBreadcrumbs::FlushFile) });
 		bFlushOnEnsure = true;
@@ -374,7 +375,14 @@ private:
 		{
 			Data.Add(TEXT("message"), Message);
 		}
-		BugSplatBreadcrumbs::Add(*FString::Printf(TEXT("Ensure failed: %s"), *FString(Expression)), TEXT("error"), EBugSplatBreadcrumbLevel::Error, &Data);
+		if (bRecordEnsures)
+		{
+			BugSplatBreadcrumbs::Add(*FString::Printf(TEXT("Ensure failed: %s"), *FString(Expression)), TEXT("error"), EBugSplatBreadcrumbLevel::Error, &Data);
+		}
+		if (bFlushOnEnsure)
+		{
+			FBugSplatBreadcrumbs::FlushFile();
+		}
 	}
 #else
 	static void OnEnsureFailed()

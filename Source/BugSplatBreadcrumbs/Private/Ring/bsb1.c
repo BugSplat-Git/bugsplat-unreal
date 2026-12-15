@@ -172,6 +172,7 @@ static int write_entry(uint8_t* b, uint32_t lane_index, entry_in in, int collaps
   uint8_t* slots = b + get_u32(lane + 12);
   uint32_t written = get_u32(lane + 20);
   uint8_t flags = in.flags;
+  int cut = 0;
   size_t category_len = in.category ? in.category_len : 0;
   size_t message_len = in.message ? in.message_len : 0;
   size_t data_len = in.data ? in.data_len : 0;
@@ -181,7 +182,10 @@ static int write_entry(uint8_t* b, uint32_t lane_index, entry_in in, int collaps
   uint32_t* seq;
   uint8_t* text;
 
-  if (category_len > BSB1_MAX_CATEGORY) category_len = utf8_cut(in.category, category_len, BSB1_MAX_CATEGORY);
+  if (category_len > BSB1_MAX_CATEGORY) {
+    category_len = utf8_cut(in.category, category_len, BSB1_MAX_CATEGORY);
+    cut = 1;
+  }
   room = slot_size - BSB1_SLOT_HEADER_SIZE - category_len;
   stored_message = utf8_cut(in.message, message_len, room);
   if (stored_message < message_len) flags |= BSB1_FLAG_MESSAGE_TRUNCATED;
@@ -192,10 +196,13 @@ static int write_entry(uint8_t* b, uint32_t lane_index, entry_in in, int collaps
   }
   used = BSB1_SLOT_HEADER_SIZE + category_len + stored_message + data_len;
 
-  if (collapse && written > 0) {
+  /* Only whole entries fold: one that lost text compares equal to others that differ in what was
+     lost. The previous entry's category may have been cut without a flag, so one that long is not
+     folded into either. */
+  if (collapse && written > 0 && !cut && flags == 0) {
     uint8_t* last = slots + (size_t)((written - 1u) % slot_count) * slot_size;
     uint32_t* last_seq = (uint32_t*)last;
-    if (*last_seq == written * 2u && same_entry(last, in.level, in.category, category_len, in.message,
+    if (*last_seq == written * 2u && get_u16(last + 30) + 3u < BSB1_MAX_CATEGORY && same_entry(last, in.level, in.category, category_len, in.message,
                                                 stored_message, in.data, data_len, flags)) {
       BSB1_STORE_SEQ_BEGIN(last_seq, written * 2u - 1u);
       put_i64(last + 16, in.last_time_us);
@@ -262,18 +269,19 @@ int bsb1_copy_entries(void* dst, const void* src) {
   dst_lanes = get_u32(d + 16);
   src_lanes = get_u32(s + 16);
   if (dst_lanes > BSB1_MAX_LANES || src_lanes > BSB1_MAX_LANES) return -1;
-  for (i = 0; i < dst_lanes; ++i) {
-    uint32_t kind = get_u32(d + BSB1_HEADER_SIZE + BSB1_LANE_ENTRY_SIZE * i);
-    uint32_t dst_count = get_u32(d + BSB1_HEADER_SIZE + BSB1_LANE_ENTRY_SIZE * i + 4);
-    for (j = 0; j < src_lanes; ++j) {
-      const uint8_t* lane = s + BSB1_HEADER_SIZE + BSB1_LANE_ENTRY_SIZE * j;
+  /* Every source lane goes to the first destination lane of its kind. */
+  for (j = 0; j < src_lanes; ++j) {
+    const uint8_t* lane = s + BSB1_HEADER_SIZE + BSB1_LANE_ENTRY_SIZE * j;
+    uint32_t kind = get_u32(lane);
+    for (i = 0; i < dst_lanes; ++i) {
+      uint32_t dst_count = get_u32(d + BSB1_HEADER_SIZE + BSB1_LANE_ENTRY_SIZE * i + 4);
       uint32_t slot_count = get_u32(lane + 4);
       uint32_t slot_size = get_u32(lane + 8);
       const uint8_t* slots = s + get_u32(lane + 12);
       uint32_t written = get_u32(lane + 20);
       uint32_t first = 1u;
       uint32_t k;
-      if (get_u32(lane) != kind) continue;
+      if (get_u32(d + BSB1_HEADER_SIZE + BSB1_LANE_ENTRY_SIZE * i) != kind) continue;
       if (written > slot_count) first = written - slot_count + 1u;
       if (written - first + 1u > dst_count) first = written - dst_count + 1u;
       for (k = first; written > 0 && k <= written; ++k) {
