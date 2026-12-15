@@ -61,11 +61,11 @@ In order to get function names and line numbers in crash reports, you'll need to
 
 Unreal's `ensure`, `ensureMsgf`, `ensureAlways`, and `ensureAlwaysMsgf` macros are non-fatal assertions that log errors without crashing your game. BugSplat can capture these as crash reports so you can track issues in production without impacting players.
 
-The BugSplat plugin automatically sets `Ensure.RecordDump=true` in `DefaultEngine.ini` when configuring the `CrashReportClient`. This enables ensure failures to generate minidumps that are submitted to BugSplat.
+On Windows, ensure failures record a minidump by default, and `CrashReportClient` submits it to BugSplat. The game reads this from `Ensure.RecordDump` in the `[CrashReportClient]` section of its own engine configuration (for example your project's `Config/DefaultEngine.ini`), so set `Ensure.RecordDump=false` there if you want ensure reports without a minidump.
 
 **Shipping Builds**
 
-By default, assertions are compiled out in Shipping builds. To enable ensure reporting in Shipping, add `bUseChecksInShipping = true` to your `*.Target.cs` file:
+By default, assertions are compiled out in Shipping builds. To enable ensure reporting in Shipping, add `bUseChecksInShipping = true` to your `*.Target.cs` file. This also turns on `check` (fatal) assertions; ensures follow it because `USE_ENSURES_IN_SHIPPING` defaults to `USE_CHECKS_IN_SHIPPING`:
 
 ```csharp
 public class MyGameTarget : TargetRules
@@ -84,7 +84,7 @@ The following CVars control ensure reporting behavior at runtime:
 
 | CVar | Default | Description |
 |------|---------|-------------|
-| `core.EnsuresAreErrors` | `1` | When enabled, ensure failures generate error logs and crash reports. Set to `0` to produce warning logs only. |
+| `core.EnsuresAreErrors` | `1` | When enabled, ensure failures are logged as errors and submitted as crash reports. Set to `0` to log them as warnings and submit no report. |
 | `core.EnsureAlwaysEnabled` | `true` | Controls whether `ensureAlways` fires repeatedly or once per callsite. |
 
 The `-nocrashreports` command-line flag can be used to globally disable all report submission.
@@ -93,8 +93,8 @@ The `-nocrashreports` command-line flag can be used to globally disable all repo
 
 To control the volume of ensure reports, you can use any of the following strategies:
 
-- `HandleEnsurePercent=N` in `DefaultEngine.ini` under `[CrashReportClient]` to handle only N percent of ensures (0-100)
-- Set `core.EnsuresAreErrors=0` to disable reporting while preserving logging
+- `HandleEnsurePercent=N` in your project's `DefaultEngine.ini` under `[Core.System]`, or the `-HandleEnsurePercent=N` launch argument, to handle only N percent of ensures (0-100). The config value takes priority over the argument.
+- Set `core.EnsuresAreErrors=0` to stop submitting ensure reports while still logging them (as warnings)
 - Set `core.EnsureAlwaysEnabled=false` to convert repeated `ensureAlways` reporting to single-occurrence
 
 **Testing**
