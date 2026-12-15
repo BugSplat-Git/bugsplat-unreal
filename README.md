@@ -402,7 +402,7 @@ See [`BugSplatFeedback.h`](Source/BugSplatRuntime/Public/BugSplatFeedback.h) for
 | `database` | Yes | Your BugSplat database name (from plugin settings) |
 | `appName` | Yes | Application name (from plugin settings) |
 | `appVersion` | Yes | Application version (from plugin settings) |
-| `title` | Yes | The group the feedback is filed under (the `Group` parameter) |
+| `group` | Yes | The category the feedback is filed under (the `Group` parameter) |
 | `description` | No | Additional details |
 | `attributes` | No | JSON string of crash context metadata (included automatically) |
 | `user` | No | Username of the person submitting feedback |

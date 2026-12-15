@@ -86,8 +86,7 @@ void UBugSplatFeedback::PostFeedbackWithCallback(const FString& Group, const FSt
 	AddField(TEXT("database"), Database);
 	AddField(TEXT("appName"), AppName);
 	AddField(TEXT("appVersion"), AppVersion);
-	// "title" is the form field BugSplat accepts for the group
-	AddField(TEXT("title"), Group);
+	AddField(TEXT("group"), Group);
 
 	if (!Description.IsEmpty())
 	{
