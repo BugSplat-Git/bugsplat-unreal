@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Kismet/BlueprintFunctionLibrary.h"
+#include <atomic>
 #include "BugSplatNative.generated.h"
 
 class UBugSplatEditorSettings;
@@ -84,7 +85,7 @@ public:
 	bool Start(const UBugSplatEditorSettings& Settings);
 	void Shutdown();
 
-	bool IsRunning() const { return bRunning; }
+	bool IsRunning() const { return bRunning.load(); }
 	FString GetVersion() const;
 	FString GetEnvironment() const;
 	FString GetLogFilePath() const;
@@ -128,7 +129,10 @@ private:
 
 	void* DllHandle = nullptr;
 	bool bLoaded = false;
-	bool bRunning = false;
+	// Uploads run on worker threads while Start and Shutdown run on the game thread: Shutdown
+	// clears bRunning, then waits for CallsInFlight to drain before tearing the SDK down.
+	std::atomic<bool> bRunning{false};
+	std::atomic<int32> CallsInFlight{0};
 	int32 HangTimeoutMs = 0;
 	FString LastError;
 

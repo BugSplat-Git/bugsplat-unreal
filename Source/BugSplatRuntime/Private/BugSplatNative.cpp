@@ -10,6 +10,8 @@
 #include "Misc/Paths.h"
 #include "Misc/EngineVersion.h"
 #include "HAL/PlatformMisc.h"
+#include "HAL/PlatformTime.h"
+#include "Misc/ScopeExit.h"
 
 // Only the types and enums: the functions are resolved by name at runtime (see FApi), so the
 // dllimport declarations in the header are never referenced and no import library is needed.
@@ -323,11 +325,28 @@ bool FBugSplatNative::Start(const UBugSplatEditorSettings& Settings)
 
 void FBugSplatNative::Shutdown()
 {
-	if (bRunning && Api && Api->shutdown)
+	if (!bRunning.exchange(false))
+	{
+		return;
+	}
+
+	// A feedback or structured-report upload may be inside the SDK on a worker thread. New ones
+	// now see bRunning false; wait for those already in, so the SDK is not torn down under them.
+	const double Deadline = FPlatformTime::Seconds() + 10.0;
+	while (CallsInFlight.load() > 0 && FPlatformTime::Seconds() < Deadline)
+	{
+		FPlatformProcess::Sleep(0.01f);
+	}
+	if (CallsInFlight.load() > 0)
+	{
+		UE_LOG(LogBugSplatNative, Warning, TEXT("An upload is still running after 10 s; bugsplat-native is left running so it is not shut down under it."));
+		return;
+	}
+
+	if (Api && Api->shutdown)
 	{
 		Api->shutdown();
 	}
-	bRunning = false;
 }
 
 FString FBugSplatNative::GetVersion() const { return bLoaded ? Utf8ToFString(Api->version_string()) : FString(); }
@@ -353,6 +372,9 @@ void FBugSplatNative::PostPendingReportsAsync() { if (bRunning) Api->post_pendin
 
 bool FBugSplatNative::PostFeedback(const FString& Title, const FString& Description, const TArray<FString>& Attachments, FBugSplatUploadResult& OutResult)
 {
+	// Counted before bRunning is checked, so Shutdown either stops this call or waits for it.
+	++CallsInFlight;
+	ON_SCOPE_EXIT { --CallsInFlight; };
 	if (!bRunning) return false;
 
 	TArray<FTCHARToUTF8> Converted;
@@ -375,6 +397,9 @@ bool FBugSplatNative::PostFeedback(const FString& Title, const FString& Descript
 
 bool FBugSplatNative::PostStructuredReport(const FString& Code, const FString& Explanation, const TArray<FString>& Frames, const TArray<FString>& Attachments, FBugSplatUploadResult& OutResult)
 {
+	// Counted before bRunning is checked, so Shutdown either stops this call or waits for it.
+	++CallsInFlight;
+	ON_SCOPE_EXIT { --CallsInFlight; };
 	if (!bRunning) return false;
 
 	bugsplat_report* Report = Api->report_new(BUGSPLAT_REPORT_XML);
