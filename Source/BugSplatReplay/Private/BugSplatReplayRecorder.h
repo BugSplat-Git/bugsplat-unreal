@@ -84,6 +84,7 @@ private:
 	std::atomic<bool> bCaptureRequested{ false };
 	std::atomic<bool> bMappedReleased{ false };
 	std::atomic<bool> bWorkerBusy{ false };
+	std::atomic<bool> bFileWriteBusy{ false };
 	std::atomic<void*> TargetWindow{ nullptr };
 
 	enum class EStage : uint8 { Idle, Copying, Mapped };

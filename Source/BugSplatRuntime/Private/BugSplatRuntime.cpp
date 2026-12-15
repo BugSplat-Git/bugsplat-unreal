@@ -386,6 +386,25 @@ static void MoveIntoCrashReport(FCrashContextExtendedWriter& Writer, const FStri
 }
 #endif
 
+#if PLATFORM_WINDOWS && ENGINE_MAJOR_VERSION == 5 && (ENGINE_MINOR_VERSION == 6 || ENGINE_MINOR_VERSION == 7)
+// Root/Process/<process id>. Folders left by processes that have exited are removed first.
+static FString ProcessFolder(const FString& Root)
+{
+	IFileManager& FileManager = IFileManager::Get();
+	const FString ProcessRoot = FPaths::Combine(Root, TEXT("Process"));
+	TArray<FString> ProcessFolders;
+	FileManager.FindFiles(ProcessFolders, *FPaths::Combine(ProcessRoot, TEXT("*")), false, true);
+	for (const FString& Folder : ProcessFolders)
+	{
+		if (!Folder.IsNumeric() || !FPlatformProcess::IsApplicationRunning(uint32(FCString::Atoi64(*Folder))))
+		{
+			FileManager.DeleteDirectory(*FPaths::Combine(ProcessRoot, Folder), false, true);
+		}
+	}
+	return FPaths::Combine(ProcessRoot, FString::FromInt(FPlatformProcess::GetCurrentProcessId()));
+}
+#endif
+
 void FBugSplatRuntimeModule::AddAttachmentsToCrashContext()
 {
 	FBugSplatReplayModule& ReplayModule = FBugSplatReplayModule::Get();
@@ -432,7 +451,8 @@ void FBugSplatRuntimeModule::AddAttachmentsToCrashContext()
 		MoveIntoCrashReport(Writer, ReplayCrashPath, Replay.GetReplayBuffer(), Replay.GetReplayBufferSize());
 	});
 #elif PLATFORM_WINDOWS && ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 6
-	if (bReplay)
+	// One folder per process, so simultaneous instances never write or move each other's files.
+	if (bReplay && ReplayModule.SetDirectory(ProcessFolder(ReplayModule.GetDirectory())))
 	{
 		const FString Path = ReplayModule.EnableReplayFile();
 		if (!Path.IsEmpty())
@@ -440,7 +460,7 @@ void FBugSplatRuntimeModule::AddAttachmentsToCrashContext()
 			FGenericCrashContext::AddFile(Path);
 		}
 	}
-	if (bBreadcrumbs)
+	if (bBreadcrumbs && FBugSplatBreadcrumbs::SetDirectory(ProcessFolder(FBugSplatBreadcrumbs::GetDirectory())))
 	{
 		const FString Path = FBugSplatBreadcrumbs::EnableFile();
 		if (!Path.IsEmpty())
