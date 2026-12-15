@@ -124,11 +124,32 @@ namespace BugSplatBreadcrumbs
 			{
 				return;
 			}
-			FState& S = State();
-			TUniquePtr<IFileHandle> File(FPlatformFileManager::Get().GetPlatformFile().OpenWrite(*Path, true, false));
-			if (File && File->Seek(0))
+
+			// The writer thread's handle would make this open fail and could block the engine's move, so wait
+			// for it to close. Bounded, because the writer may be the thread that crashed.
+			const double WaitUntil = FPlatformTime::Seconds() + 0.5;
+			while (!IoLock.TryLock())
 			{
-				File->Write(S.Blob.load(), S.Size);
+				if (FPlatformTime::Seconds() > WaitUntil)
+				{
+					return;
+				}
+				FPlatformProcess::Sleep(0.001f);
+			}
+
+			FState& S = State();
+			{
+				TUniquePtr<IFileHandle> File(FPlatformFileManager::Get().GetPlatformFile().OpenWrite(*Path, true, false));
+				if (File && File->Seek(0))
+				{
+					File->Write(S.Blob.load(), S.Size);
+				}
+			}
+
+			// A fatal error ends the process, so the writer is kept away from the file while the engine collects it.
+			if (!GIsCriticalError)
+			{
+				IoLock.Unlock();
 			}
 		}
 
@@ -152,12 +173,13 @@ namespace BugSplatBreadcrumbs
 				{
 					return 0;
 				}
-				WriteWhole();
+				bRetry = !WriteWhole();
 			}
 
 			while (!bStopping)
 			{
-				WakeEvent->Wait();
+				// After a failed write the dirty slots were kept, so try again in a second even if nothing new arrives.
+				WakeEvent->Wait(bRetry ? 1000 : MAX_uint32);
 				if (bStopping)
 				{
 					break;
@@ -246,14 +268,33 @@ namespace BugSplatBreadcrumbs
 			return bAny;
 		}
 
+		void RestoreDirty(const uint64 (&Taken)[LaneCount][DirtyWords])
+		{
+			FState& S = State();
+			for (uint32 Lane = 0; Lane < LaneCount; ++Lane)
+			{
+				FScopeLock Lock(&S.Locks[Lane]);
+				for (uint32 Word = 0; Word < DirtyWords; ++Word)
+				{
+					S.Dirty[Lane][Word] |= Taken[Lane][Word];
+				}
+			}
+		}
+
 		bool WriteWhole()
 		{
-			uint64 Ignored[LaneCount][DirtyWords];
-			TakeDirty(Ignored);
+			FScopeLock Lock(&IoLock);
+			uint64 Taken[LaneCount][DirtyWords];
+			TakeDirty(Taken);
 
 			FState& S = State();
 			TUniquePtr<IFileHandle> File(FPlatformFileManager::Get().GetPlatformFile().OpenWrite(*Path, false, false));
-			return File && File->Write(S.Blob.load(), S.Size);
+			if (File && File->Write(S.Blob.load(), S.Size))
+			{
+				return true;
+			}
+			RestoreDirty(Taken);
+			return false;
 		}
 
 		void WriteChanges()
@@ -264,19 +305,24 @@ namespace BugSplatBreadcrumbs
 			// A crash handler that moves the file into a non-fatal report leaves nothing to update in place.
 			if (PlatformFile.FileSize(*Path) != S.Size)
 			{
-				WriteWhole();
+				bRetry = !WriteWhole();
 				return;
 			}
 
+			FScopeLock Lock(&IoLock);
 			uint64 Dirty[LaneCount][DirtyWords];
 			if (!TakeDirty(Dirty))
 			{
+				bRetry = false;
 				return;
 			}
 
+			// Slots that don't reach the file stay dirty for the next attempt.
+			bRetry = true;
 			TUniquePtr<IFileHandle> File(PlatformFile.OpenWrite(*Path, true, false));
 			if (!File)
 			{
+				RestoreDirty(Dirty);
 				return;
 			}
 
@@ -291,6 +337,7 @@ namespace BugSplatBreadcrumbs
 						const int64 Offset = int64(S.SlotsOffset[Lane]) + int64(Slot) * SlotSize;
 						if (!File->Seek(Offset) || !File->Write(Blob + Offset, SlotSize))
 						{
+							RestoreDirty(Dirty);
 							return;
 						}
 					}
@@ -298,16 +345,20 @@ namespace BugSplatBreadcrumbs
 			}
 
 			const int64 LaneTable = BSB1_HEADER_SIZE;
-			if (File->Seek(LaneTable))
+			if (!File->Seek(LaneTable) || !File->Write(Blob + LaneTable, BSB1_LANE_ENTRY_SIZE * LaneCount))
 			{
-				File->Write(Blob + LaneTable, BSB1_LANE_ENTRY_SIZE * LaneCount);
+				RestoreDirty(Dirty);
+				return;
 			}
+			bRetry = false;
 		}
 
 		const FString Path;
 		const double PreserveUntil;
 		FEvent* WakeEvent;
 		FRunnableThread* Thread = nullptr;
+		FCriticalSection IoLock;
+		bool bRetry = false;
 		std::atomic<bool> bPending{ false };
 		std::atomic<bool> bStopping{ false };
 	};
@@ -466,7 +517,6 @@ namespace BugSplatBreadcrumbs
 		const int32 MessageLength = ToUtf8(Message, MessageUtf8, MaxTextBytes);
 		const int32 DataLength = Data && Data->Num() > 0 ? ToJson(*Data, DataUtf8, MaxTextBytes) : 0;
 		const uint8 LevelValue = uint8(FMath::Min(uint8(Level), uint8(EBugSplatBreadcrumbLevel::Fatal)));
-		const int64 Time = FBugSplatSessionClock::Now();
 
 		FCriticalSection& Lock = S.Locks[Lane];
 		// A thread that crashed while holding the lock must not hang the crash's own log lines.
@@ -482,6 +532,8 @@ namespace BugSplatBreadcrumbs
 			Lock.Lock();
 		}
 
+		// Sampled under the lock, so entries and repeat ranges in a lane stay in time order.
+		const int64 Time = FBugSplatSessionClock::Now();
 		const int Result = bsb1_add(S.Blob.load(std::memory_order_relaxed), Lane, Time, LevelValue, CategoryUtf8, CategoryLength, MessageUtf8, MessageLength, DataUtf8, DataLength, 1);
 		if (Result >= 0)
 		{
@@ -689,6 +741,11 @@ FString FBugSplatBreadcrumbs::EnableFile(float PreserveExistingSeconds)
 	}
 	S.File = Writer;
 	S.FilePath = Path;
+	// Entries added while the writer started were marked dirty with no writer to wake.
+	if (!S.bMapped)
+	{
+		Writer->Wake();
+	}
 	return Path;
 }
 

@@ -272,6 +272,14 @@ public:
 		FWorldDelegates::LevelAddedToWorld.Remove(LevelAddedHandle);
 		FWorldDelegates::LevelRemovedFromWorld.Remove(LevelRemovedHandle);
 		FWorldDelegates::OnPostWorldInitialization.Remove(WorldInitHandle);
+		for (const TPair<TWeakObjectPtr<UWorld>, FDelegateHandle>& Entry : GameStateHandles)
+		{
+			if (UWorld* World = Entry.Key.Get())
+			{
+				World->GameStateSetEvent.Remove(Entry.Value);
+			}
+		}
+		GameStateHandles.Reset();
 		BugSplatBreadcrumbs::PostEngineInitDelegate().Remove(PostEngineInitHandle);
 
 		if (ConsoleTickerHandle.IsValid())
@@ -433,7 +441,8 @@ private:
 	{
 		if (World && World->IsGameWorld())
 		{
-			World->GameStateSetEvent.AddStatic(&FBugSplatBreadcrumbsModule::OnGameStateSet);
+			GameStateHandles.RemoveAll([](const TPair<TWeakObjectPtr<UWorld>, FDelegateHandle>& Entry) { return !Entry.Key.IsValid(); });
+			GameStateHandles.Emplace(World, World->GameStateSetEvent.AddStatic(&FBugSplatBreadcrumbsModule::OnGameStateSet));
 		}
 	}
 
@@ -516,6 +525,7 @@ private:
 	FDelegateHandle LevelAddedHandle;
 	FDelegateHandle LevelRemovedHandle;
 	FDelegateHandle WorldInitHandle;
+	TArray<TPair<TWeakObjectPtr<UWorld>, FDelegateHandle>> GameStateHandles;
 	FDelegateHandle PostEngineInitHandle;
 	FDelegateHandle NetworkFailureHandle;
 	FDelegateHandle TravelFailureHandle;
