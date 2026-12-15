@@ -43,6 +43,7 @@ bool FBugSplatHostOverrideTest::RunTest(const FString& Parameters)
 		TEXT("http://..bugsplat.com"),
 		TEXT("http://-fred.bugsplat.com"),
 		TEXT("http://fred-.bugsplat.com"),
+		TEXT("http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bugsplat.com"),
 		TEXT("http://fred.bugsplat.com/path"),
 		TEXT("http://fred.bugsplat.com?x=1"),
 		TEXT("http://fred.bugsplat.com:"),
