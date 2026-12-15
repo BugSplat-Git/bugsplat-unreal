@@ -399,10 +399,27 @@ void FBugSplatRuntimeModule::AddReplayToCrashContext()
 		PlatformFile.DeleteDirectory(*Directory);
 	});
 #elif PLATFORM_WINDOWS && ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 6
-	const FString Path = ReplayModule.EnableReplayFile();
-	if (!Path.IsEmpty())
+	// One folder per process, so simultaneous instances never write or move each other's file.
+	// Folders left by processes that have exited are removed first.
+	IFileManager& FileManager = IFileManager::Get();
+	const FString ProcessRoot = FPaths::Combine(ReplayModule.GetDirectory(), TEXT("Process"));
+	TArray<FString> ProcessFolders;
+	FileManager.FindFiles(ProcessFolders, *FPaths::Combine(ProcessRoot, TEXT("*")), false, true);
+	for (const FString& Folder : ProcessFolders)
 	{
-		FGenericCrashContext::AddFile(Path);
+		if (!Folder.IsNumeric() || !FPlatformProcess::IsApplicationRunning(uint32(FCString::Atoi64(*Folder))))
+		{
+			FileManager.DeleteDirectory(*FPaths::Combine(ProcessRoot, Folder), false, true);
+		}
+	}
+
+	if (ReplayModule.SetDirectory(FPaths::Combine(ProcessRoot, FString::FromInt(FPlatformProcess::GetCurrentProcessId()))))
+	{
+		const FString Path = ReplayModule.EnableReplayFile();
+		if (!Path.IsEmpty())
+		{
+			FGenericCrashContext::AddFile(Path);
+		}
 	}
 #else
 	UE_LOG(LogBugsplat, Warning, TEXT("Replay is recorded but this engine version can't add it to crash reports on this platform"));

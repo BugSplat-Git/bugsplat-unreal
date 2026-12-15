@@ -199,6 +199,11 @@ FBugSplatReplayRecorder::~FBugSplatReplayRecorder()
 		FTSTicker::GetCoreTicker().RemoveTicker(PreserveTickerHandle);
 	}
 	Stop();
+
+	while (bFileWriteBusy)
+	{
+		FPlatformProcess::Sleep(0.001f);
+	}
 }
 
 bool FBugSplatReplayRecorder::EnableFile(const FString& Path, float PreserveExistingSeconds)
@@ -209,7 +214,13 @@ bool FBugSplatReplayRecorder::EnableFile(const FString& Path, float PreserveExis
 			FTickerDelegate::CreateLambda([this, Path](float)
 			{
 				PreserveTickerHandle.Reset();
-				WriteWholeFile(Path);
+				// Up to 16 MiB, so it is written off the game thread; WriteLock keeps it in order with slot writes.
+				bFileWriteBusy = true;
+				AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [this, Path]()
+				{
+					WriteWholeFile(Path);
+					bFileWriteBusy = false;
+				});
 				return false;
 			}),
 			PreserveExistingSeconds);
@@ -291,8 +302,8 @@ void FBugSplatReplayRecorder::Stop()
 
 	FlushRenderingCommands();
 
-	const double WaitUntil = FPlatformTime::Seconds() + 5.0;
-	while (bWorkerBusy && FPlatformTime::Seconds() < WaitUntil)
+	// The worker reads the mapped readback and this object, so both are released only once it has finished.
+	while (bWorkerBusy)
 	{
 		FPlatformProcess::Sleep(0.001f);
 	}
@@ -499,7 +510,7 @@ void FBugSplatReplayRecorder::ProcessFrame(const uint8* Data, int32 RowPitchInPi
 	TArray64<uint8> Jpeg = ImageWrapper->GetCompressed(Config.JpegQuality);
 	if (Jpeg.Num() > Config.SlotCapacity && ImageWrapper->SetRaw(Pixels.GetData(), int64(Pixels.Num()) * sizeof(FColor), TargetSize.X, TargetSize.Y, ERGBFormat::BGRA, 8))
 	{
-		Jpeg = ImageWrapper->GetCompressed(FMath::Max(10, Config.JpegQuality / 2));
+		Jpeg = ImageWrapper->GetCompressed(FMath::Max(1, Config.JpegQuality / 2));
 	}
 
 	if (Jpeg.Num() > 0 && Jpeg.Num() <= Config.SlotCapacity && !bStopping)

@@ -327,7 +327,7 @@ UBugSplatReplay::Resume();
 | Platform | How the replay reaches the crash report |
 |----------|-----------------------------------------|
 | Windows, macOS and Linux, Unreal Engine 5.8 and newer | Written from memory into the report when the crash is handled. Nothing is written to disk while the game runs. |
-| Windows, Unreal Engine 5.6 and 5.7 | One file in `Saved/BugSplat/Replay`, updated in place after every frame and moved into the report at crash time. The engine also moves it into ensure reports; the plugin writes a fresh copy on the next frame. |
+| Windows, Unreal Engine 5.6 and 5.7 | One file per process in `Saved/BugSplat/Replay/Process/<process id>`, updated in place after every frame and moved into the report at crash time. The engine also moves it into ensure reports; the plugin writes a fresh copy on the next frame. Folders left by processes that have exited are removed at the next launch. |
 | Android | One file in `Saved/BugSplat/Replay`, updated in place after every frame and attached by the BugSplat Android SDK. The previous run's file is left untouched for the first 5 seconds after launch so the SDK can upload it with the previous run's report, so a crash in those 5 seconds carries the previous run's replay. |
 | iOS | Not attached. The iOS crash reporter supports a single attachment, which the plugin uses for the log. Turn the setting off for iOS with `bEnableReplay=False` under `[/Script/BugSplatRuntime.BugSplatEditorSettings]` in `Config/IOS/IOSEngine.ini`. |
 
