@@ -430,8 +430,11 @@ void UBugSplatNative::PostStructuredReport(const FString& Code, const FString& E
 	if (!FBugSplatNative::Get().IsRunning())
 	{
 		UE_LOG(LogBugSplatNative, Warning, TEXT("PostStructuredReport: bugsplat-native is not running"));
-		FBugSplatUploadResult Result;
-		OnComplete.ExecuteIfBound(Result);
+		// Same thread as the running path, whichever thread this was called from.
+		AsyncTask(ENamedThreads::GameThread, [OnComplete]()
+		{
+			OnComplete.ExecuteIfBound(FBugSplatUploadResult());
+		});
 		return;
 	}
 
