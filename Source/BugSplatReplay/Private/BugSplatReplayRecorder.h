@@ -39,7 +39,7 @@ public:
 	void Stop();
 
 	bool IsRecording() const { return bRecording; }
-	void SetPaused(bool bInPaused) { bPaused = bInPaused; }
+	void SetPaused(bool bInPaused);
 	bool IsPaused() const { return bPaused; }
 	void StopForCrash() { bCrashing = true; }
 
@@ -79,6 +79,7 @@ private:
 
 	std::atomic<bool> bRecording{ false };
 	std::atomic<bool> bPaused{ false };
+	std::atomic<bool> bCapturePaused{ false };
 	std::atomic<bool> bStopping{ false };
 	std::atomic<bool> bCrashing{ false };
 	std::atomic<bool> bCaptureRequested{ false };

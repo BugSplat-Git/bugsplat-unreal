@@ -317,6 +317,33 @@ void FBugSplatReplayRecorder::Stop()
 	FlushRenderingCommands();
 }
 
+void FBugSplatReplayRecorder::SetPaused(bool bInPaused)
+{
+	bPaused = bInPaused;
+	if (bInPaused)
+	{
+		bCapturePaused = true;
+		bCaptureRequested = false;
+		return;
+	}
+
+	if (!bRecording)
+	{
+		bCapturePaused = false;
+		return;
+	}
+
+	// Frames queued while paused are still ahead of this command in the render queue, so none of them is captured.
+	ENQUEUE_RENDER_COMMAND(BugSplatReplayResume)(
+		[this](FRHICommandListImmediate& RHICmdList)
+		{
+			if (!bPaused)
+			{
+				bCapturePaused = false;
+			}
+		});
+}
+
 void FBugSplatReplayRecorder::OnSystemError()
 {
 	bCrashing = true;
@@ -419,7 +446,7 @@ void FBugSplatReplayRecorder::Capture_RenderThread(SWindow& Window, FRHITexture*
 		return;
 	}
 
-	if (bWorkerBusy || bPaused || IsCrashing() || !BackBuffer || !bCaptureRequested.exchange(false))
+	if (bWorkerBusy || bCapturePaused || IsCrashing() || !BackBuffer || !bCaptureRequested.exchange(false))
 	{
 		return;
 	}
