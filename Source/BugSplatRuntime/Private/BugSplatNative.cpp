@@ -310,9 +310,14 @@ bool FBugSplatNative::Start(const UBugSplatEditorSettings& Settings)
 	}
 
 	bRunning = true;
+	HangTimeoutMs = FMath::Max(0, Settings.DesktopHangDetectionTimeoutMs);
 	LastError.Empty();
 	UE_LOG(LogBugSplatNative, Log, TEXT("bugsplat-native %s started (%s); log at %s"), *GetVersion(), *GetEnvironment(), *GetLogFilePath());
-	Api->post_pending_reports_async();
+	// Manual leaves reports on disk until the game calls PostPendingReports.
+	if (Settings.DesktopUploadPolicy != EBugSplatUploadPolicy::Manual)
+	{
+		Api->post_pending_reports_async();
+	}
 	return true;
 }
 

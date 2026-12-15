@@ -89,6 +89,8 @@ public:
 	FString GetEnvironment() const;
 	FString GetLogFilePath() const;
 	const FString& GetLastError() const { return LastError; }
+	/** The hang detection timeout bugsplat-native was started with; 0 when hang detection is off. */
+	int32 GetHangTimeoutMs() const { return HangTimeoutMs; }
 
 	void SetUser(const FString& Value);
 	void SetEmail(const FString& Value);
@@ -127,6 +129,7 @@ private:
 	void* DllHandle = nullptr;
 	bool bLoaded = false;
 	bool bRunning = false;
+	int32 HangTimeoutMs = 0;
 	FString LastError;
 
 	struct FApi;
