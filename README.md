@@ -78,6 +78,8 @@ public class MyGameTarget : TargetRules
 }
 ```
 
+`bUseChecksInShipping` needs a unique build environment, so it works with an engine built from source. With an installed engine from the Epic Games Launcher, UnrealBuildTool rejects the target because it shares the engine's precompiled build environment.
+
 **Runtime Configuration**
 
 The following CVars control ensure reporting behavior at runtime:
@@ -87,7 +89,9 @@ The following CVars control ensure reporting behavior at runtime:
 | `core.EnsuresAreErrors` | `1` | When enabled, ensure failures are logged as errors and submitted as crash reports. Set to `0` to log them as warnings and submit no report. |
 | `core.EnsureAlwaysEnabled` | `true` | Controls whether `ensureAlways` fires repeatedly or once per callsite. |
 
-The `-nocrashreports` command-line flag can be used to globally disable all report submission.
+The `-nocrashreports` command-line flag stops ensure reports. Crashes and failed `check` assertions are still reported.
+
+Unreal also limits ensure reports on its own: it sends none while a debugger is attached, and it considers only the first four ensure failures it handles in each session, skipping any whose message and call stack match one it already sent.
 
 **Volume Management**
 
