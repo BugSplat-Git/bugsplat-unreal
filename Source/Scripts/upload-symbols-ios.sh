@@ -86,10 +86,20 @@ echo "Application: $PRODUCT_NAME"
 echo "Version: $APP_VERSION"
 echo "dSYM Path: $DSYM_PATH"
 
-# Invoke the BugSplat CLI with the provided parameters. -f is a glob relative to -d,
-# so split the dSYM path into its folder and its name.
+# Invoke the BugSplat CLI with the provided parameters. -f is a glob relative to -d: for a
+# dSYM bundle or file, split the path into its folder and its name; for a folder that holds
+# dSYMs, search it recursively.
+DSYM_PATH="${DSYM_PATH%/}"
+case "$DSYM_PATH" in
+  *.dSYM) SEARCH_DIR="$(dirname "$DSYM_PATH")"; SEARCH_GLOB="$(basename "$DSYM_PATH")" ;;
+  *) if [ -d "$DSYM_PATH" ]; then
+       SEARCH_DIR="$DSYM_PATH"; SEARCH_GLOB="**/*.dSYM"
+     else
+       SEARCH_DIR="$(dirname "$DSYM_PATH")"; SEARCH_GLOB="$(basename "$DSYM_PATH")"
+     fi ;;
+esac
 "$UPLOADER" symbols upload -b "$BUGSPLAT_DATABASE" -a "$PRODUCT_NAME" -v "$APP_VERSION" \
-  -d "$(dirname "$DSYM_PATH")" -f "$(basename "$DSYM_PATH")" \
+  -d "$SEARCH_DIR" -f "$SEARCH_GLOB" \
   --client-id "$BUGSPLAT_CLIENT_ID" --client-secret "$BUGSPLAT_CLIENT_SECRET"
 
 echo "Symbol upload complete"

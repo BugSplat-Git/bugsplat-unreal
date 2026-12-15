@@ -70,7 +70,7 @@ try {
         throw "bugsplat.exe not found in $bugsplatCliAsset"
     }
 
-    Copy-Item -Force $extractedCliPath $symbolUploaderPath
+    Copy-Item -Force $extractedCliPath $symbolUploaderPath -ErrorAction Stop
 } catch {
     Write-Host "BugSplat [ERROR]: Could not install the BugSplat CLI: $_"
     exit 1

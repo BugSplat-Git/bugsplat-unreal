@@ -31,8 +31,8 @@ if [ "$targetPlatform" != "IOS" ] && [ "$targetPlatform" != "Mac" ]; then
 fi
 
 # Scripts written by plugin versions before the BugSplat CLI call symbol-upload-macos,
-# which the pre-build step no longer downloads.
-if [ "$targetPlatform" == "Mac" ] && [ -f "$scriptsPath/upload-symbols-mac.sh" ] && grep -q "symbol-upload-" "$scriptsPath/upload-symbols-mac.sh"; then
+# which the pre-build step no longer downloads. Match the old uploader invocation, not any argument.
+if [ "$targetPlatform" == "Mac" ] && [ -f "$scriptsPath/upload-symbols-mac.sh" ] && grep -qF 'symbol-upload-macos" -i ' "$scriptsPath/upload-symbols-mac.sh"; then
     echo "BugSplat [WARN]: $scriptsPath/upload-symbols-mac.sh was written for the old symbol-upload tool. Change any BugSplat setting in Project Settings so the plugin rewrites it for the BugSplat CLI - skipping symbol upload..."
     exit
 elif [ "$targetPlatform" == "Mac" ] && [ -f "$scriptsPath/upload-symbols-mac.sh" ]; then

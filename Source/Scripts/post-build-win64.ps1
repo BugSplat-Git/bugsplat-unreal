@@ -22,8 +22,8 @@ if (-not (Test-Path $uploadScriptPath)) {
 }
 
 # Scripts written by plugin versions before the BugSplat CLI call symbol-upload-windows.exe,
-# which the pre-build step no longer downloads.
-if (Select-String -Path $uploadScriptPath -Pattern 'symbol-upload-' -SimpleMatch -Quiet) {
+# which the pre-build step no longer downloads. Match the old uploader invocation, not any argument.
+if (Select-String -Path $uploadScriptPath -Pattern 'symbol-upload-windows.exe" -i ' -SimpleMatch -Quiet) {
     Write-Host "BugSplat [WARN]: $uploadScriptPath was written for the old symbol-upload tool. Change any BugSplat setting in Project Settings so the plugin rewrites it for the BugSplat CLI - skipping symbol upload..."
     exit
 }
