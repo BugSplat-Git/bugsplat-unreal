@@ -50,6 +50,8 @@ uint32_t bugsplat_ring_crc32_update(uint32_t crc, const void* data, size_t size)
 #define BSB1_FLAG_MESSAGE_TRUNCATED 0x01
 #define BSB1_FLAG_DATA_DROPPED 0x02
 
+#define BSB1_ERR_FULL (-3)
+
 typedef struct bsb1_lane_config {
   uint32_t kind;
   uint32_t slot_count;
@@ -65,8 +67,10 @@ int bsb1_init(void* blob, size_t size, const bsb1_lane_config* lanes, uint32_t l
               const uint8_t session_id[16]);
 
 /* Adds one entry to lane `lane_index`. Lengths are in bytes; text need not be NUL-terminated.
- * `collapse` non-zero folds an entry equal to the lane's latest one into it.
- * Returns 0 when written, 1 when folded into the previous entry, negative on error. */
+ * `collapse` non-zero folds an entry equal to the lane's latest one into it; its repeat count stops
+ * at 0xFFFFFFFF. Returns 0 when written, 1 when folded into the previous entry, BSB1_ERR_FULL once
+ * the lane has had 2^31 - 1 entries and a sequence number would wrap (nothing changes; folding
+ * still works), other negative values on error. */
 int bsb1_add(void* blob, uint32_t lane_index, int64_t time_us, uint8_t level,
              const char* category, size_t category_len,
              const char* message, size_t message_len,

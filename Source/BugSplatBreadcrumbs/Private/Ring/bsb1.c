@@ -217,13 +217,16 @@ static int write_entry(uint8_t* b, uint32_t lane_index, entry_in in, int collaps
                                                 stored_message, in.data, data_len, flags)) {
       BSB1_STORE_SEQ_BEGIN(last_seq, written * 2u - 1u);
       put_i64(last + 16, in.last_time_us);
-      put_u32(last + 24, get_u32(last + 24) + 1u);
+      /* Saturates: readers drop an entry whose count wrapped to 0. */
+      if (get_u32(last + 24) != 0xFFFFFFFFu) put_u32(last + 24, get_u32(last + 24) + 1u);
       put_u32(last + 4, slot_crc(written * 2u, last, used));
       BSB1_STORE_SEQ_END(last_seq, written * 2u);
       return 1;
     }
   }
 
+  /* The committed sequence k * 2 must stay above zero, so entry numbers stop at 2^31 - 1. */
+  if (written >= 0x7FFFFFFFu) return BSB1_ERR_FULL;
   k = written + 1u;
   slot = slots + (size_t)((k - 1u) % slot_count) * slot_size;
   seq = (uint32_t*)slot;
@@ -315,8 +318,7 @@ int bsb1_copy_entries(void* dst, const void* src) {
         in.data = text + in.category_len + in.message_len;
         used = BSB1_SLOT_HEADER_SIZE + in.category_len + in.message_len + in.data_len;
         if (in.level > BSB1_LEVEL_FATAL || used > slot_size || slot_crc(k * 2u, slot, used) != get_u32(slot + 4)) continue;
-        write_entry(d, i, in, 0);
-        ++copied;
+        if (write_entry(d, i, in, 0) == 0) ++copied;
       }
       break;
     }
