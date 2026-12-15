@@ -206,7 +206,7 @@ FBugSplatReplayRecorder::~FBugSplatReplayRecorder()
 	}
 	Stop();
 
-	while (bFileWriteBusy)
+	while (FileWritesPending.load() > 0)
 	{
 		FPlatformProcess::Sleep(0.001f);
 	}
@@ -228,11 +228,11 @@ bool FBugSplatReplayRecorder::EnableFile(const FString& Path, float PreserveExis
 			{
 				PreserveTickerHandle.Reset();
 				// Up to 16 MiB, so it is written off the game thread; WriteLock keeps it in order with slot writes.
-				bFileWriteBusy = true;
+				++FileWritesPending;
 				AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [this, Path]()
 				{
 					WriteWholeFile(Path);
-					bFileWriteBusy = false;
+					--FileWritesPending;
 				});
 				return false;
 			}),
