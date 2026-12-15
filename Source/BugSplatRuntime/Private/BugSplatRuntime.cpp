@@ -329,6 +329,11 @@ void FBugSplatRuntimeModule::ApplyCrashReportClientHostOverride()
 		return;
 	}
 
+#if ENGINE_MAJOR_VERSION < 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION < 4)
+	// Before 5.4, CrashReportClient reads DataRouterUrl only from its own engine ini, not from the
+	// per-session crash config, so writing it there would log success and change nothing.
+	UE_LOG(LogBugsplat, Warning, TEXT("Ignoring %s: it needs Unreal Engine 5.4 or later. Current engine version: %d.%d"), FBugSplatHostOverride::EnvironmentVariableName, ENGINE_MAJOR_VERSION, ENGINE_MINOR_VERSION);
+#else
 	const FString BaseUrl = FBugSplatHostOverride::SanitizeOverride(OverrideValue);
 	if (BaseUrl.IsEmpty())
 	{
@@ -364,6 +369,7 @@ void FBugSplatRuntimeModule::ApplyCrashReportClientHostOverride()
 	{
 		UE_LOG(LogBugsplat, Warning, TEXT("Could not write %s; %s is not applied"), *CrashConfigFilePath, FBugSplatHostOverride::EnvironmentVariableName);
 	}
+#endif // ENGINE_MAJOR_VERSION < 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION < 4)
 #endif
 }
 

@@ -132,6 +132,17 @@ bool FBugSplatHostOverride::IsWellFormedBaseUrl(const FString& Url)
 		}
 	}
 
+	// Every DNS label must be nonempty and can't start or end with a hyphen
+	TArray<FString> Labels;
+	Host.ParseIntoArray(Labels, TEXT("."), false);
+	for (const FString& Label : Labels)
+	{
+		if (Label.IsEmpty() || Label.StartsWith(TEXT("-")) || Label.EndsWith(TEXT("-")))
+		{
+			return false;
+		}
+	}
+
 	if (Colon != INDEX_NONE)
 	{
 		const FString Port = Authority.Mid(Colon + 1);
