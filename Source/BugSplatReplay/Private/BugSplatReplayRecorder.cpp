@@ -213,17 +213,20 @@ bool FBugSplatReplayRecorder::EnableFile(const FString& Path, float PreserveExis
 		PreserveTickerHandle.Reset();
 	}
 
+	// A delayed write that has already been queued can't be removed, so it is skipped once a later call supersedes it.
+	const uint32 Generation = ++FileGeneration;
+
 	if (PreserveExistingSeconds > 0.0f && FPlatformFileManager::Get().GetPlatformFile().FileExists(*Path))
 	{
 		PreserveTickerHandle = FTSTicker::GetCoreTicker().AddTicker(
-			FTickerDelegate::CreateLambda([this, Path](float)
+			FTickerDelegate::CreateLambda([this, Path, Generation](float)
 			{
 				PreserveTickerHandle.Reset();
 				// Up to 16 MiB, so it is written off the game thread; WriteLock keeps it in order with slot writes.
 				++FileWritesPending;
-				AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [this, Path]()
+				AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [this, Path, Generation]()
 				{
-					WriteWholeFile(Path);
+					WriteWholeFile(Path, Generation);
 					--FileWritesPending;
 				});
 				return false;
@@ -232,13 +235,13 @@ bool FBugSplatReplayRecorder::EnableFile(const FString& Path, float PreserveExis
 		return true;
 	}
 
-	return WriteWholeFile(Path);
+	return WriteWholeFile(Path, Generation);
 }
 
-bool FBugSplatReplayRecorder::WriteWholeFile(const FString& Path)
+bool FBugSplatReplayRecorder::WriteWholeFile(const FString& Path, uint32 Generation)
 {
 	FScopeLock Lock(&WriteLock);
-	if (IsCrashing())
+	if (IsCrashing() || Generation != FileGeneration)
 	{
 		return false;
 	}
