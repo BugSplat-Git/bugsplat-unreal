@@ -19,15 +19,15 @@ esac
 
 # The BugSplat CLI (https://github.com/BugSplat-Git/bugsplat-cli) uploads symbols.
 # To update it, change the version and the SHA-256 of each macOS release archive.
-bugsplatCliVersion="0.4.0"
+bugsplatCliVersion="0.5.0"
 case "$(uname -m)" in
     arm64|aarch64)
         bugsplatCliTarget="aarch64-apple-darwin"
-        bugsplatCliSha256="8ac1771df42cb7d86cbe616f4be4ccecc366498b9acab388188a88c63fac6e76"
+        bugsplatCliSha256="1f71d9046e627442a79b9ba76716ba9e08547dcc717bb377443acc32b43a93e5"
         ;;
     x86_64)
         bugsplatCliTarget="x86_64-apple-darwin"
-        bugsplatCliSha256="f5d79ccba4ea64799b1ee60fe2ec1d451987ebe85283755cb0ae54a2f972089e"
+        bugsplatCliSha256="2723a46e56b0db2d9c3c759210202e36acf2f403fac0881877e3dac3cebad1b1"
         ;;
     *)
         echo "BugSplat [ERROR]: Unsupported macOS architecture $(uname -m) for the BugSplat CLI"
@@ -37,7 +37,7 @@ esac
 bugsplatCliAsset="bugsplat-cli-$bugsplatCliTarget.tar.gz"
 bugsplatCliUrl="https://github.com/BugSplat-Git/bugsplat-cli/releases/download/v$bugsplatCliVersion/$bugsplatCliAsset"
 
-# Prints, for example, "bugsplat 0.4.0 (aarch64-apple-darwin)"
+# Prints, for example, "bugsplat 0.5.0 (aarch64-apple-darwin)"
 if [ -x "$uploaderPath" ] && [ "$("$uploaderPath" --version 2>/dev/null | awk '{print $2}')" = "$bugsplatCliVersion" ]; then
     echo "BugSplat [INFO]: BugSplat CLI $bugsplatCliVersion found at $uploaderPath"
     exit 0

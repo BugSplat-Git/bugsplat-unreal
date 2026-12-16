@@ -19,15 +19,15 @@ esac
 
 # The BugSplat CLI (https://github.com/BugSplat-Git/bugsplat-cli) uploads symbols.
 # To update it, change the version and the SHA-256 of each Linux release archive.
-bugsplatCliVersion="0.4.0"
+bugsplatCliVersion="0.5.0"
 case "$(uname -m)" in
     x86_64|amd64)
         bugsplatCliTarget="x86_64-unknown-linux-musl"
-        bugsplatCliSha256="67282193aedace3b326a9b46b625157ed96187fb6b1a106d5d70a81fd3670b5f"
+        bugsplatCliSha256="70f69f95829c4cfa8701dc9fba9a9e142206b110b57d3bf28f8d293ca5364dda"
         ;;
     aarch64|arm64)
         bugsplatCliTarget="aarch64-unknown-linux-musl"
-        bugsplatCliSha256="43973a93310bf0af5d376f5d88830ba297400c9d90b3f692089f72d53c6c2da5"
+        bugsplatCliSha256="78399a67c9e5015b85fdd56db497929ee7b15bd83b0bbc3ffef4ac204b38c6d0"
         ;;
     *)
         echo "BugSplat [ERROR]: Unsupported Linux architecture $(uname -m) for the BugSplat CLI"
@@ -42,7 +42,7 @@ if ! command -v curl > /dev/null 2>&1; then
     exit 1
 fi
 
-# Prints, for example, "bugsplat 0.4.0 (x86_64-unknown-linux-musl)"
+# Prints, for example, "bugsplat 0.5.0 (x86_64-unknown-linux-musl)"
 if [ -x "$uploaderPath" ] && [ "$("$uploaderPath" --version 2>/dev/null | awk '{print $2}')" = "$bugsplatCliVersion" ]; then
     echo "BugSplat [INFO]: BugSplat CLI $bugsplatCliVersion found at $uploaderPath"
     exit 0

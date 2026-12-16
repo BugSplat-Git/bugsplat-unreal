@@ -6,9 +6,9 @@ $pluginPath = $args[1]
 # The BugSplat CLI (https://github.com/BugSplat-Git/bugsplat-cli) uploads symbols.
 # To update it, change the version and the SHA-256 of the release's Windows zip.
 # There is no Windows on Arm build; the x64 build runs under emulation there.
-$bugsplatCliVersion = "0.4.0"
+$bugsplatCliVersion = "0.5.0"
 $bugsplatCliAsset = "bugsplat-cli-x86_64-pc-windows-msvc.zip"
-$bugsplatCliSha256 = "7c73f67c95ceba357097d28d4599c8b5054c74e7c11128e4c2de30d44e319cc8"
+$bugsplatCliSha256 = "de773028de720dc98b47f64b9b3902af6a99f35223d4f2231d1efdbe18eb1d71"
 $bugsplatCliUrl = "https://github.com/BugSplat-Git/bugsplat-cli/releases/download/v$bugsplatCliVersion/$bugsplatCliAsset"
 
 $symbolUploaderFolderPath = Join-Path $pluginPath "Source\ThirdParty\SymUploader"
@@ -26,7 +26,7 @@ function Get-BugSplatCliVersion {
         return $null
     }
     try {
-        # Prints, for example, "bugsplat 0.4.0 (x86_64-pc-windows-msvc)"
+        # Prints, for example, "bugsplat 0.5.0 (x86_64-pc-windows-msvc)"
         $output = & $symbolUploaderPath --version 2>$null
         if ("$output" -match '^bugsplat (\S+)') {
             return $Matches[1]
