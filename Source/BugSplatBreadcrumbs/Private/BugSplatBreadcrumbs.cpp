@@ -101,6 +101,12 @@ namespace BugSplatBreadcrumbs
 		{
 		}
 
+		// Only a writer that failed to start is ever deleted, so nothing is waiting on the event.
+		virtual ~FFileWriter() override
+		{
+			FPlatformProcess::ReturnSynchEventToPool(WakeEvent);
+		}
+
 		bool Start()
 		{
 			if (PreserveUntil == 0.0)
