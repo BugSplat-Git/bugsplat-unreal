@@ -242,8 +242,8 @@ namespace BugSplatBreadcrumbs
 				S.bMapped = true;
 			}
 			// The ring lives in the mapping for the rest of the process, so neither is ever closed.
-			Region.Release();
-			Handle.Release();
+			(void)Region.Release();
+			(void)Handle.Release();
 			return true;
 #else
 			return false;
