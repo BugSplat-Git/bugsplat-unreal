@@ -633,6 +633,13 @@ void FBugSplatReplayRecorder::WriteFileSlot(uint32 Slot)
 		return;
 	}
 
+	// The file can be moved away after the size check, and opening it then creates a new, empty one.
+	if (File->Size() != BufferSize)
+	{
+		File->Write(Buffer, BufferSize);
+		return;
+	}
+
 	const int64 PayloadOffset = int64(DataOffset) + int64(Slot) * Config.SlotCapacity;
 	const int64 EntryOffset = HeaderSize + EntrySize * Slot;
 	if (File->Seek(PayloadOffset) && File->Write(Buffer + PayloadOffset, Config.SlotCapacity) && File->Seek(EntryOffset))
