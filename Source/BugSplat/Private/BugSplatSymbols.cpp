@@ -13,6 +13,17 @@ FBugSplatSymbols::FBugSplatSymbols()
 
 }
 
+// The BugSplat CLI takes the credentials as --client-id and --client-secret. Quote them so
+// characters the shell treats specially reach the CLI unchanged.
+static FString QuotePowerShellArgument(const FString& Value)
+{
+	return FString(TEXT("'")) + Value.Replace(TEXT("'"), TEXT("''")) + TEXT("'");
+}
+
+static FString QuoteShellArgument(const FString& Value)
+{
+	return FString(TEXT("'")) + Value.Replace(TEXT("'"), TEXT("'\\''")) + TEXT("'");
+}
 
 // TODO BG Linux uploads
 
@@ -48,9 +59,9 @@ FString FBugSplatSymbols::CreateSymbolUploadScript(FString Database, FString App
 			"{0}\n"		   // Set Platform
 			"{1}\n"		   // Target Platform Null Guard
 			"{2}\n"		   // Editor Platform Guard
-			"& \"{3}\" "	   // Uploader Path
-			"-i {4} "	   // Client ID
-			"-s {5} "	   // Client Secret
+			"& \"{3}\" symbols upload "	   // BugSplat CLI Path
+			"--client-id {4} "	   // Client ID
+			"--client-secret {5} "	   // Client Secret
 			"-b {6} "	   // Database
 			"-a \"{7}\" "  // Application
 			"-v \"{8}\" "  // Version
@@ -63,8 +74,8 @@ FString FBugSplatSymbols::CreateSymbolUploadScript(FString Database, FString App
 	args.Add(TargetPlatformNullGuard);
 	args.Add(EditorPlatformGuard);
 	args.Add(BUGSPLAT_SYMBOL_UPLOADER_PATH);
-	args.Add(ClientId);
-	args.Add(ClientSecret);
+	args.Add(QuotePowerShellArgument(ClientId));
+	args.Add(QuotePowerShellArgument(ClientSecret));
 	args.Add(Database);
 	args.Add(App);
 	args.Add(Version);
@@ -81,9 +92,9 @@ FString FBugSplatSymbols::CreateSymbolUploadScript(FString Database, FString App
 			"#!/bin/bash\n"
 			"{0}\n"		   // Target Platform Check
 			"{1}\n"		   // Platform Guard
-			"\"{2}\" "	   // Uploader Path
-			"-i {3} "	   // Client ID
-			"-s {4} "	   // Client Secret
+			"\"{2}\" symbols upload "	   // BugSplat CLI Path
+			"--client-id {3} "	   // Client ID
+			"--client-secret {4} "	   // Client Secret
 			"-b {5} "	   // Database
 			"-a \"{6}\" "  // Application
 			"-v \"{7}\" "  // Version
@@ -95,8 +106,8 @@ FString FBugSplatSymbols::CreateSymbolUploadScript(FString Database, FString App
 	args.Add(TargetPlatformCheck);
 	args.Add(PlatformGuard);
 	args.Add(BUGSPLAT_SYMBOL_UPLOADER_PATH);
-	args.Add(ClientId);
-	args.Add(ClientSecret);
+	args.Add(QuoteShellArgument(ClientId));
+	args.Add(QuoteShellArgument(ClientSecret));
 	args.Add(Database);
 	args.Add(App);
 	args.Add(Version);
@@ -113,9 +124,9 @@ FString FBugSplatSymbols::CreateSymbolUploadScript(FString Database, FString App
 			"#!/bin/bash\n"
 			"{0}\n"          // Target Platform Check
 			"{1}\n"          // Platform Guard
-			"\"{2}\" "       // Uploader Path
-			"-i {3} "        // Client ID
-			"-s {4} "        // Client Secret
+			"\"{2}\" symbols upload "       // BugSplat CLI Path
+			"--client-id {3} "        // Client ID
+			"--client-secret {4} "        // Client Secret
 			"-b {5} "        // Database
 			"-a \"{6}\" "    // Application
 			"-v \"{7}\" "    // Version
@@ -127,8 +138,8 @@ FString FBugSplatSymbols::CreateSymbolUploadScript(FString Database, FString App
 	args.Add(TargetPlatformCheck);
 	args.Add(PlatformGuard);
 	args.Add(BUGSPLAT_SYMBOL_UPLOADER_PATH);
-	args.Add(ClientId);
-	args.Add(ClientSecret);
+	args.Add(QuoteShellArgument(ClientId));
+	args.Add(QuoteShellArgument(ClientSecret));
 	args.Add(Database);
 	args.Add(App);
 	args.Add(Version);
