@@ -326,6 +326,17 @@ namespace BugSplatBreadcrumbs
 				return;
 			}
 
+			// The file can be moved away after the size check, and opening it then creates a new, empty one.
+			if (File->Size() != S.Size)
+			{
+				bRetry = !File->Write(S.Blob.load(), S.Size);
+				if (bRetry)
+				{
+					RestoreDirty(Dirty);
+				}
+				return;
+			}
+
 			// A slot copied while it is being rewritten fails its checksum, and is marked dirty again by that write.
 			const uint8* Blob = S.Blob.load();
 			for (uint32 Lane = 0; Lane < LaneCount; ++Lane)
