@@ -12,10 +12,11 @@
 
 namespace BugSplatBreadcrumbsTest
 {
-	static bool ReadSetting(const TCHAR* Key, bool bDefault)
+	// Stays false when the project's ini doesn't have the key.
+	static bool IsTurnedOn()
 	{
-		bool bValue = bDefault;
-		GConfig->GetBool(TEXT("/Script/BugSplatRuntime.BugSplatEditorSettings"), Key, bValue, GEngineIni);
+		bool bValue = false;
+		GConfig->GetBool(TEXT("/Script/BugSplatRuntime.BugSplatEditorSettings"), TEXT("bEnableBreadcrumbs"), bValue, GEngineIni);
 		return bValue;
 	}
 
@@ -40,8 +41,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBugSplatBreadcrumbsOffByDefaultTest, "BugSplat
 
 bool FBugSplatBreadcrumbsOffByDefaultTest::RunTest(const FString& Parameters)
 {
-	// Stays false when the project's ini doesn't have the key.
-	const bool bTurnedOn = BugSplatBreadcrumbsTest::ReadSetting(TEXT("bEnableBreadcrumbs"), false);
+	const bool bTurnedOn = BugSplatBreadcrumbsTest::IsTurnedOn();
 
 	TestEqual(TEXT("Enable Breadcrumbs setting"), GetDefault<UBugSplatEditorSettings>()->bEnableBreadcrumbs, bTurnedOn);
 	TestEqual(TEXT("Breadcrumbs are enabled"), FBugSplatBreadcrumbs::IsEnabled(), bTurnedOn);
@@ -70,8 +70,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBugSplatBreadcrumbsLogLinesTest, "BugSplat.Bre
 
 bool FBugSplatBreadcrumbsLogLinesTest::RunTest(const FString& Parameters)
 {
-	const bool bBreadcrumbs = BugSplatBreadcrumbsTest::ReadSetting(TEXT("bEnableBreadcrumbs"), false);
-	const bool bLogLines = bBreadcrumbs && BugSplatBreadcrumbsTest::ReadSetting(TEXT("bBreadcrumbsLog"), true);
+	const UBugSplatEditorSettings* Settings = GetDefault<UBugSplatEditorSettings>();
+	const bool bBreadcrumbs = BugSplatBreadcrumbsTest::IsTurnedOn();
+	const bool bLogLines = bBreadcrumbs && Settings->bBreadcrumbsLog && Settings->BreadcrumbsLogLevel <= EBugSplatBreadcrumbLevel::Error;
 
 	FBugSplatBreadcrumbs::Add(TEXT("BugSplatTestBreadcrumb"));
 	TestEqual(TEXT("The breadcrumb is in the buffer"), BugSplatBreadcrumbsTest::BufferContains("BugSplatTestBreadcrumb"), bBreadcrumbs);

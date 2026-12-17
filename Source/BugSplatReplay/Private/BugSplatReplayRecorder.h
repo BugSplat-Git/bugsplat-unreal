@@ -64,6 +64,7 @@ private:
 	void ProcessFrame(const uint8* Data, int32 RowPitchInPixels, FIntPoint SourceSize, EPixelFormat Format, int64 Timestamp);
 	void StoreFrame(const TArray64<uint8>& Jpeg, FIntPoint FrameSize, int64 Timestamp);
 	void WriteFileSlot(uint32 Slot);
+	void RestoreMovedFile();
 	bool WriteWholeFile(const FString& Path, uint32 Generation);
 
 	const FBugSplatReplayConfig Config;

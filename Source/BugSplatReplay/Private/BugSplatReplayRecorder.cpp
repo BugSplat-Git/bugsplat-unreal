@@ -365,6 +365,33 @@ void FBugSplatReplayRecorder::SetPaused(bool bInPaused)
 void FBugSplatReplayRecorder::OnSystemError()
 {
 	bCrashing = true;
+	RestoreMovedFile();
+}
+
+// An ensure report takes the file with it, and no new frame recreates it while replay is paused or can't capture.
+void FBugSplatReplayRecorder::RestoreMovedFile()
+{
+	// Bounded, because the thread that holds the lock may be the one that crashed.
+	const double WaitUntil = FPlatformTime::Seconds() + 0.5;
+	while (!WriteLock.TryLock())
+	{
+		if (FPlatformTime::Seconds() > WaitUntil)
+		{
+			return;
+		}
+		FPlatformProcess::Sleep(0.001f);
+	}
+
+	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
+	if (!FilePath.IsEmpty() && PlatformFile.FileSize(*FilePath) != BufferSize)
+	{
+		TUniquePtr<IFileHandle> File(PlatformFile.OpenWrite(*FilePath, false, false));
+		if (File)
+		{
+			File->Write(Buffer, BufferSize);
+		}
+	}
+	WriteLock.Unlock();
 }
 
 bool FBugSplatReplayRecorder::IsCrashing() const
