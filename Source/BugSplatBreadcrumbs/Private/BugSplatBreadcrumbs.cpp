@@ -24,7 +24,7 @@ namespace BugSplatBreadcrumbs
 	constexpr uint32 LaneCount = 2;
 	constexpr uint32 BreadcrumbLane = 0;
 	constexpr uint32 LogLane = 1;
-	constexpr uint32 SlotSize = 512;
+	constexpr uint32 SlotSize = 2048;
 	constexpr uint32 SlotCounts[LaneCount] = { 128, 256 };
 	constexpr uint32 DirtyWords = 256 / 64;
 	constexpr int32 MaxCategoryBytes = BSB1_MAX_CATEGORY + 4;
