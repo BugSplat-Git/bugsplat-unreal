@@ -51,7 +51,7 @@ public:
 	bool bEnableCrashReportingIos;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Replay (Experimental)",
-		Meta = (DisplayName = "Enable Replay", ToolTip = "Experimental: settings, API and file format may change. Keep the last few low frame rate screenshots in memory and add them to crash reports as one bugsplat-replay.bsr attachment. The screenshots show everything on screen, including personal data, so pause replay on sensitive screens. Nothing is uploaded unless a crash report is sent. See the README for the platforms and engine versions that attach it."))
+		Meta = (DisplayName = "Enable Replay", ToolTip = "Experimental: settings, API and file format may change. Keep the last few low frame rate screenshots in memory and add them to crash reports as one replay.bsr attachment. The screenshots show everything on screen, including personal data, so pause replay on sensitive screens. Nothing is uploaded unless a crash report is sent. See the README for the platforms and engine versions that attach it."))
 	bool bEnableReplay;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Replay (Experimental)",
@@ -79,7 +79,7 @@ public:
 	int32 ReplayJpegQuality;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
-		Meta = (DisplayName = "Enable Breadcrumbs", ToolTip = "Experimental: settings, API and file format may change. Keep the latest breadcrumbs and log lines in memory and add them to crash reports as one bugsplat-breadcrumbs.bsb attachment. They can contain personal data, log lines especially. Nothing is uploaded unless a crash report is sent. Independent of replay."))
+		Meta = (DisplayName = "Enable Breadcrumbs", ToolTip = "Experimental: settings, API and file format may change. Keep the latest breadcrumbs and log lines in memory and add them to crash reports as one breadcrumbs.bsb attachment. They can contain personal data, log lines especially. Nothing is uploaded unless a crash report is sent. Independent of replay."))
 	bool bEnableBreadcrumbs;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",

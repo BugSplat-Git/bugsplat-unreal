@@ -685,7 +685,7 @@ void FBugSplatBreadcrumbs::Add(const FString& Message, const FString& Category, 
 
 const TCHAR* FBugSplatBreadcrumbs::GetFileName()
 {
-	return TEXT("bugsplat-breadcrumbs.bsb");
+	return TEXT("breadcrumbs.bsb");
 }
 
 bool FBugSplatBreadcrumbs::IsEnabled()

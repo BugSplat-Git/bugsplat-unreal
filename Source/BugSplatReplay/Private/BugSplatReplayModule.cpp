@@ -150,7 +150,7 @@ bool FBugSplatReplayModule::IsPaused() const
 
 const TCHAR* FBugSplatReplayModule::GetReplayFileName()
 {
-	return TEXT("bugsplat-replay.bsr");
+	return TEXT("replay.bsr");
 }
 
 const void* FBugSplatReplayModule::GetReplayBuffer() const

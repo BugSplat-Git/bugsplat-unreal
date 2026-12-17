@@ -32,7 +32,7 @@ DECLARE_DELEGATE_RetVal_OneParam(bool, FBugSplatBeforeAddBreadcrumb, FBugSplatBr
 
 /**
  * Breadcrumbs are short markers and log lines kept in one fixed-size in-memory buffer and added to crash
- * reports as bugsplat-breadcrumbs.bsb. Their times come from FBugSplatSessionClock, the clock session
+ * reports as breadcrumbs.bsb. Their times come from FBugSplatSessionClock, the clock session
  * replay uses, so they line up with the recording. Nothing is uploaded unless a crash report is sent.
  *
  * Experimental: the settings, API and file format may change. Breadcrumbs are off unless Enable Breadcrumbs
