@@ -10,6 +10,7 @@ class FBugSplatReplayRecorder;
 /**
  * Replay keeps the last few low frame rate JPEG screenshots in one in-memory ring buffer in the
  * BSR1 format. It only records; crash reporting code decides how the buffer gets into a report.
+ * Experimental: off by default, and the settings, API and file format may change.
  */
 class BUGSPLATREPLAY_API FBugSplatReplayModule : public IModuleInterface
 {
