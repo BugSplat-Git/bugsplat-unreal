@@ -11,10 +11,11 @@ class BUGSPLATREPLAY_API UBugSplatReplay : public UBlueprintFunctionLibrary
 	GENERATED_BODY()
 
 public:
-	/** Stop capturing replay frames, e.g. while a screen shows chat, account or payment details. Frames already captured are kept. */
+	/** Stop capturing replay frames, e.g. while a screen shows chat, account or payment details. Frames already captured are kept. Replay is experimental and off by default. */
 	UFUNCTION(BlueprintCallable, Category = "BugSplat", Meta = (DisplayName = "Pause BugSplat Replay"))
 	static void Pause();
 
+	/** Start capturing replay frames again after a pause. Replay is experimental and off by default. */
 	UFUNCTION(BlueprintCallable, Category = "BugSplat", Meta = (DisplayName = "Resume BugSplat Replay"))
 	static void Resume();
 

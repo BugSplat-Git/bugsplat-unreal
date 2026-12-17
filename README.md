@@ -361,11 +361,15 @@ UBugSplatAttributes::SetAttribute(TEXT("userId"), TEXT("12345"));
 
 BugSplat can provide instructions for implementing Unreal crash reporting on Xbox and PlayStation. Please email us at [support@bugsplat.com](mailto:support@bugsplat.com) for more info.
 
-### Replay
+### Replay (experimental)
 
-Replay attaches the last few seconds of screenshots to each crash report so you can see what was on screen before the crash. It is off by default. While the game runs, the plugin keeps a small ring of low frame rate JPEG screenshots in memory; nothing is uploaded unless a crash report is sent.
+Replay attaches the last few seconds of screenshots to each crash report so you can see what was on screen before the crash. It is off by default, and experimental: its settings, API and file format may change.
 
-To turn it on, select `Enable Replay` in the `Replay` section of the BugSplat project settings. The defaults keep 20 frames, one per second, scaled so the long edge is at most 640 px, at JPEG quality 60, with 96 KiB reserved per frame (about 1.9 MiB in total). `Frame Interval (ms)`, `Frames Kept`, `Frame Slot Size (KiB)`, `Max Frame Size (px)` and `JPEG Quality` can be changed in the same section. A frame larger than its slot is re-encoded once at lower quality and dropped if it still doesn't fit. The buffer is capped at 16 MiB.
+> **Privacy:** Replay takes screenshots of everything your game shows on screen. That includes personal data a player types and any names, chat, account or payment details the game displays. Before you turn it on, find the screens that show personal data and pause replay while they are open, as described below.
+
+While the game runs, the plugin keeps a small ring of low frame rate JPEG screenshots in memory; nothing is uploaded unless a crash report is sent.
+
+To turn it on, select `Enable Replay` in the `Replay (Experimental)` section of the BugSplat project settings. The defaults keep 20 frames, one per second, scaled so the long edge is at most 640 px, at JPEG quality 60, with 96 KiB reserved per frame (about 1.9 MiB in total). `Frame Interval (ms)`, `Frames Kept`, `Frame Slot Size (KiB)`, `Max Frame Size (px)` and `JPEG Quality` can be changed in the same section. A frame larger than its slot is re-encoded once at lower quality and dropped if it still doesn't fit. The buffer is capped at 16 MiB.
 
 All frames travel in one attachment, `bugsplat-replay.bsr`, so the replay adds at most one file to a report however many frames you keep. Capture reads the back buffer back from the GPU asynchronously and encodes on a background thread, so it does not stall the game or render thread. Replay doesn't record in the editor, or while HDR output is enabled.
 
