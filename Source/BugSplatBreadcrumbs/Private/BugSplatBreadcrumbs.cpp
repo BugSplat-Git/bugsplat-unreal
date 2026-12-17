@@ -34,14 +34,16 @@ namespace BugSplatBreadcrumbs
 
 	struct FState
 	{
-		// Crash handlers read this memory raw at any time, so it is never freed. It moves once, into the file mapping.
+		// Null until breadcrumbs are turned on. Crash handlers read this memory raw at any time, so it is never freed. It moves once, into the file mapping.
 		std::atomic<uint8*> Blob{ nullptr };
 		int64 Size = 0;
 		uint32 SlotsOffset[LaneCount] = {};
 		FCriticalSection Locks[LaneCount];
 		uint64 Dirty[LaneCount][DirtyWords] = {};
-		std::atomic<bool> bEnabled{ true };
+		// False until the setting has been read, so nothing is recorded before it is known.
+		std::atomic<bool> bEnabled{ false };
 		std::atomic<bool> bSettingRead{ false };
+		FCriticalSection SettingLock;
 		std::atomic<bool> bMapped{ false };
 		std::atomic<FFileWriter*> File{ nullptr };
 		FCriticalSection FileLock;
@@ -51,6 +53,10 @@ namespace BugSplatBreadcrumbs
 		FState()
 		{
 			Size = int64(bsb1_size(Lanes(), LaneCount));
+		}
+
+		void Allocate()
+		{
 			uint8* Memory = static_cast<uint8*>(FMemory::Malloc(Size, 64));
 			Init(Memory);
 			Blob.store(Memory);
@@ -522,7 +528,8 @@ namespace BugSplatBreadcrumbs
 	static void Write(uint32 Lane, EBugSplatBreadcrumbLevel Level, FStringView Category, FStringView Message, const TMap<FString, FString>* Data)
 	{
 		FState& S = State();
-		if (!S.bEnabled.load(std::memory_order_relaxed))
+		// Acquire, so a thread that sees breadcrumbs on also sees the buffer.
+		if (!S.bEnabled.load(std::memory_order_acquire))
 		{
 			return;
 		}
@@ -568,33 +575,24 @@ namespace BugSplatBreadcrumbs
 		}
 	}
 
-	void SetEnabled(bool bEnabled)
-	{
-		FState& S = State();
-		// The flag is published only once the setting applies, so a reader that sees it never sees the default.
-		if (bEnabled || !S.bEnabled.exchange(false))
-		{
-			S.bEnabled = bEnabled;
-			S.bSettingRead.store(true, std::memory_order_release);
-			return;
-		}
-
-		// Entries recorded before the setting could be read must not reach a report.
-		FScopeLock BreadcrumbLock(&S.Locks[BreadcrumbLane]);
-		FScopeLock LogLock(&S.Locks[LogLane]);
-		S.Init(S.Blob.load());
-		FMemory::Memzero(S.Dirty, sizeof(S.Dirty));
-		S.bSettingRead.store(true, std::memory_order_release);
-	}
-
 	bool ReadEnabledSetting()
 	{
 		FState& S = State();
 		if (!S.bSettingRead.load(std::memory_order_acquire) && GConfig && GConfig->IsReadyForUse())
 		{
-			bool bValue = true;
-			GConfig->GetBool(TEXT("/Script/BugSplatRuntime.BugSplatEditorSettings"), TEXT("bEnableBreadcrumbs"), bValue, GEngineIni);
-			SetEnabled(bValue);
+			FScopeLock Lock(&S.SettingLock);
+			if (!S.bSettingRead.load(std::memory_order_relaxed))
+			{
+				// A project that never opened the settings page has no key, which means off.
+				bool bValue = false;
+				GConfig->GetBool(TEXT("/Script/BugSplatRuntime.BugSplatEditorSettings"), TEXT("bEnableBreadcrumbs"), bValue, GEngineIni);
+				if (bValue)
+				{
+					S.Allocate();
+				}
+				S.bEnabled = bValue;
+				S.bSettingRead.store(true, std::memory_order_release);
+			}
 		}
 		return S.bEnabled;
 	}
@@ -727,12 +725,20 @@ FString FBugSplatBreadcrumbs::GetDirectory()
 	{
 		Directory = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("BugSplat"), TEXT("Breadcrumbs"));
 	}
-	IFileManager::Get().MakeDirectory(*Directory, true);
+	if (IsEnabled())
+	{
+		IFileManager::Get().MakeDirectory(*Directory, true);
+	}
 	return IFileManager::Get().ConvertToAbsolutePathForExternalAppForWrite(*Directory);
 }
 
 bool FBugSplatBreadcrumbs::SetDirectory(const FString& Directory)
 {
+	if (!IsEnabled())
+	{
+		return false;
+	}
+
 	BugSplatBreadcrumbs::FState& S = BugSplatBreadcrumbs::State();
 	FScopeLock Lock(&S.FileLock);
 	if (!S.FilePath.IsEmpty() || !IFileManager::Get().MakeDirectory(*Directory, true))

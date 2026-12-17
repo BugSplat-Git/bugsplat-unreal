@@ -34,13 +34,18 @@ DECLARE_DELEGATE_RetVal_OneParam(bool, FBugSplatBeforeAddBreadcrumb, FBugSplatBr
  * Breadcrumbs are short markers and log lines kept in one fixed-size in-memory buffer and added to crash
  * reports as bugsplat-breadcrumbs.bsb. Their times come from FBugSplatSessionClock, the clock session
  * replay uses, so they line up with the recording. Nothing is uploaded unless a crash report is sent.
+ *
+ * Experimental: the settings, API and file format may change. Breadcrumbs are off unless Enable Breadcrumbs
+ * is selected in the BugSplat project settings. They can contain personal data, log lines especially.
  */
 class BUGSPLATBREADCRUMBS_API FBugSplatBreadcrumbs
 {
 public:
 	/**
-	 * Add a breadcrumb. Safe from any thread, including before the plugin's modules have started. Not
-	 * supported from a crash handler. A breadcrumb equal to the previous one only bumps its repeat count.
+	 * Add a breadcrumb. Does nothing while breadcrumbs are off, so calls can stay in the game. Safe from any
+	 * thread, but breadcrumbs are dropped until the setting can be read: once the config files are loaded on
+	 * the game thread, and once the plugin's modules have started on other threads. Not supported from a crash
+	 * handler. A breadcrumb equal to the previous one only bumps its repeat count.
 	 */
 	static void Add(const FString& Message, const FString& Category = TEXT("default"), EBugSplatBreadcrumbLevel Level = EBugSplatBreadcrumbLevel::Info, const TMap<FString, FString>& Data = {});
 
@@ -57,7 +62,7 @@ public:
 	/** File name the buffer must have in a crash report. */
 	static const TCHAR* GetFileName();
 
-	/** False when breadcrumbs are turned off in the project settings. Reads the setting itself, so it is correct before the plugin's modules have started. */
+	/** True only when breadcrumbs are turned on in the project settings. Reads the setting itself, so it is correct before the plugin's modules have started. */
 	static bool IsEnabled();
 
 	/**
@@ -68,10 +73,10 @@ public:
 	static const void* GetBuffer();
 	static int64 GetBufferSize();
 
-	/** Absolute path of the directory used for the breadcrumb file, when one is needed. */
+	/** Absolute path of the directory used for the breadcrumb file, when one is needed. Creates it only when breadcrumbs are on. */
 	static FString GetDirectory();
 
-	/** Use a different directory for the breadcrumb file. Call before EnableFile. Returns false if the directory can't be created or the file is already enabled. */
+	/** Use a different directory for the breadcrumb file. Call before EnableFile. Returns false if breadcrumbs are off, the directory can't be created or the file is already enabled. */
 	static bool SetDirectory(const FString& Directory);
 
 	/**
@@ -97,7 +102,7 @@ class BUGSPLATBREADCRUMBS_API UBugSplatBreadcrumbs : public UBlueprintFunctionLi
 	GENERATED_BODY()
 
 public:
-	/** Add a breadcrumb that is shown with the next crash report. Data is optional extra key and value pairs. */
+	/** Add a breadcrumb that is shown with the next crash report. Data is optional extra key and value pairs. Does nothing unless Enable Breadcrumbs is selected in the BugSplat project settings. Experimental. */
 	UFUNCTION(BlueprintCallable, Category = "BugSplat", Meta = (DisplayName = "Add Breadcrumb", AutoCreateRefTerm = "Data", CPP_Default_Category = "default", CPP_Default_Level = "Info"))
 	static void AddBreadcrumb(const FString& Message, const FString& Category, EBugSplatBreadcrumbLevel Level, const TMap<FString, FString>& Data);
 };
