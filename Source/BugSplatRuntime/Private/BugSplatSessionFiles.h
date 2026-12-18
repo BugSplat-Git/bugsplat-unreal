@@ -31,9 +31,9 @@ namespace BugSplatSessionFiles
 
 	/**
 	 * Reads the log of the run with SessionId. The engine copies a run's log to a backup when the next run
-	 * opens its own, so this is the newest backup of LogPath, and only if it contains that run's marker.
+	 * opens its own, so this is the newest backup of LogFilePath, and only if it contains that run's marker.
 	 */
-	bool LoadLog(const FString& LogPath, const FString& SessionId, TArray<uint8>& OutBytes);
+	bool LoadLog(const FString& LogFilePath, const FString& SessionId, TArray<uint8>& OutBytes);
 }
 
 #endif

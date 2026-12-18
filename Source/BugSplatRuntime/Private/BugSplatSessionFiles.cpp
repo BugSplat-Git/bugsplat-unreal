@@ -62,7 +62,7 @@ namespace BugSplatSessionFiles
 		return FString::Printf(TEXT("BugSplat session %s"), *SessionId.ToLower());
 	}
 
-	bool LoadLog(const FString& LogPath, const FString& SessionId, TArray<uint8>& OutBytes)
+	bool LoadLog(const FString& LogFilePath, const FString& SessionId, TArray<uint8>& OutBytes)
 	{
 		if (!IsSessionId(SessionId))
 		{
@@ -70,7 +70,7 @@ namespace BugSplatSessionFiles
 		}
 
 		// A backup is named <name>-backup-<date and time>.<extension>, so the newest sorts last.
-		const FString Pattern = FPaths::GetBaseFilename(LogPath, false) + BACKUP_LOG_FILENAME_POSTFIX + TEXT("*") + FPaths::GetExtension(LogPath, true);
+		const FString Pattern = FPaths::GetBaseFilename(LogFilePath, false) + BACKUP_LOG_FILENAME_POSTFIX + TEXT("*") + FPaths::GetExtension(LogFilePath, true);
 		TArray<FString> Backups;
 		IFileManager::Get().FindFiles(Backups, *Pattern, true, false);
 		if (Backups.Num() == 0)
@@ -80,7 +80,7 @@ namespace BugSplatSessionFiles
 		Backups.Sort();
 
 		TArray<uint8> Bytes;
-		if (!FFileHelper::LoadFileToArray(Bytes, *FPaths::Combine(FPaths::GetPath(LogPath), Backups.Last()), FILEREAD_Silent))
+		if (!FFileHelper::LoadFileToArray(Bytes, *FPaths::Combine(FPaths::GetPath(LogFilePath), Backups.Last()), FILEREAD_Silent))
 		{
 			return false;
 		}

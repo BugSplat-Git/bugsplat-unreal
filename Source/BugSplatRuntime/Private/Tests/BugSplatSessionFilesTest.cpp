@@ -54,10 +54,10 @@ namespace BugSplatSessionFilesTest
 	}
 
 	/** The last line of the log a report about SessionId is given, or an empty string when it is given no log. */
-	static FString AttachedLog(const FString& LogPath, const FString& SessionId)
+	static FString AttachedLog(const FString& LogFilePath, const FString& SessionId)
 	{
 		TArray<uint8> Bytes;
-		if (!BugSplatSessionFiles::LoadLog(LogPath, SessionId, Bytes))
+		if (!BugSplatSessionFiles::LoadLog(LogFilePath, SessionId, Bytes))
 		{
 			return FString();
 		}
@@ -123,26 +123,26 @@ bool FBugSplatSessionFilesLogTest::RunTest(const FString& Parameters)
 	using namespace BugSplatSessionFilesTest;
 
 	const FString Root = MakeRoot(TEXT("Log"));
-	const FString LogPath = FPaths::Combine(Root, TEXT("Game.log"));
+	const FString LogFilePath = FPaths::Combine(Root, TEXT("Game.log"));
 
-	// The log at LogPath is the new run's, so with no backup there is no log for any report.
-	WriteLog(LogPath, ThisRun);
-	TestEqual(TEXT("Log for run 1's report before a backup exists"), AttachedLog(LogPath, CrashedRun), FString());
-	TestEqual(TEXT("Log for a report about the run that is writing the log"), AttachedLog(LogPath, ThisRun), FString());
+	// The log at LogFilePath is the new run's, so with no backup there is no log for any report.
+	WriteLog(LogFilePath, ThisRun);
+	TestEqual(TEXT("Log for run 1's report before a backup exists"), AttachedLog(LogFilePath, CrashedRun), FString());
+	TestEqual(TEXT("Log for a report about the run that is writing the log"), AttachedLog(LogFilePath, ThisRun), FString());
 
 	// The engine backed up run 1's log when the new run opened its own.
 	WriteLog(FPaths::Combine(Root, TEXT("Game-backup-2026.12.17-09.00.00.log")), CrashedRun);
-	TestEqual(TEXT("Log for run 1's report"), AttachedLog(LogPath, CrashedRun), FString(TEXT("LogTemp: Last line of ")) + CrashedRun);
-	TestEqual(TEXT("Log for a report with no session id"), AttachedLog(LogPath, FString()), FString());
+	TestEqual(TEXT("Log for run 1's report"), AttachedLog(LogFilePath, CrashedRun), FString(TEXT("LogTemp: Last line of ")) + CrashedRun);
+	TestEqual(TEXT("Log for a report with no session id"), AttachedLog(LogFilePath, FString()), FString());
 
 	// A newer backup belongs to a later run. Only the newest backup is looked at, so run 1's report gets no log.
 	WriteLog(FPaths::Combine(Root, TEXT("Game-backup-2026.12.18-09.00.00.log")), RunThatDiedEarly);
-	TestEqual(TEXT("Log for run 1's report once a later run's log is the newest backup"), AttachedLog(LogPath, CrashedRun), FString());
-	TestEqual(TEXT("Log for run 2's report"), AttachedLog(LogPath, RunThatDiedEarly), FString(TEXT("LogTemp: Last line of ")) + RunThatDiedEarly);
+	TestEqual(TEXT("Log for run 1's report once a later run's log is the newest backup"), AttachedLog(LogFilePath, CrashedRun), FString());
+	TestEqual(TEXT("Log for run 2's report"), AttachedLog(LogFilePath, RunThatDiedEarly), FString(TEXT("LogTemp: Last line of ")) + RunThatDiedEarly);
 
 	// A run that ended before it wrote its session line, or a build from before this rule, left a log nobody can place.
 	FFileHelper::SaveStringToFile(TEXT("LogInit: Display: Starting Game.\n"), *FPaths::Combine(Root, TEXT("Game-backup-2026.12.19-09.00.00.log")), FFileHelper::EEncodingOptions::ForceUTF8);
-	TestEqual(TEXT("Log for run 2's report once the newest backup has no session line"), AttachedLog(LogPath, RunThatDiedEarly), FString());
+	TestEqual(TEXT("Log for run 2's report once the newest backup has no session line"), AttachedLog(LogFilePath, RunThatDiedEarly), FString());
 
 	IFileManager::Get().DeleteDirectory(*Root, false, true);
 	return true;
