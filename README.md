@@ -368,6 +368,44 @@ UBugSplatAttributes::SetAttribute(TEXT("userId"), TEXT("12345"));
 
 BugSplat can provide instructions for implementing Unreal crash reporting on Xbox and PlayStation. Please email us at [support@bugsplat.com](mailto:support@bugsplat.com) for more info.
 
+### Replay (experimental)
+
+Replay attaches the last few seconds of screenshots to each crash report as `replay.bsr`, so you can see what was on screen before the crash. It is off by default, and experimental: its settings, API and file format may change.
+
+> **Privacy:** Replay takes screenshots of everything your game shows on screen, including names, chat, payment details and anything a player types. Pause replay while a screen that shows any of these is open.
+
+To turn it on, select `Enable Replay` in the `Replay (Experimental)` section of the BugSplat project settings. Nothing is uploaded unless a crash report is sent.
+
+Pause and resume capture from Blueprint with the `Pause BugSplat Replay` and `Resume BugSplat Replay` nodes. From C++, add `BugSplatReplay` to your module's dependencies and call:
+
+```cpp
+#include "BugSplatReplay.h"
+
+UBugSplatReplay::Pause();
+UBugSplatReplay::Resume();
+```
+
+Replay is attached on Windows (Unreal Engine 5.6 and newer), macOS and Linux (5.8 and newer), Android and iOS. On iOS the report is sent at the next launch, with the replay from the run that crashed. For the settings, ensure reports and custom crash handling, see the full [Replay and Breadcrumbs](https://docs.bugsplat.com/sdks/game-development/unreal-engine/replay-and-breadcrumbs) documentation.
+
+### Breadcrumbs (experimental)
+
+Breadcrumbs are one timeline of what happened before the crash: events the plugin records on its own, your game's log warnings and errors (added with category `log`), and breadcrumbs your code adds. They are off by default, and experimental: their settings, API and file format may change.
+
+> **Privacy:** Breadcrumbs can contain personal data. Log messages, network errors and ensure messages are copied as they are, and can include player names, IP addresses or file paths. To leave log messages out, clear `Log Lines`.
+
+To turn them on, select `Enable Breadcrumbs` in the `Breadcrumbs (Experimental)` section of the BugSplat project settings. The plugin then adds breadcrumbs for map loads, network failures and other events, and for log messages at warning level and above, with the log category in their data. The latest 256 are kept.
+
+For steps your log doesn't contain, add your own breadcrumbs from Blueprint with the `Add Breadcrumb` node, or from C++ after adding `BugSplatBreadcrumbs` to your module's dependencies:
+
+```cpp
+#include "BugSplatBreadcrumbs.h"
+
+FBugSplatBreadcrumbs::Add(TEXT("Purchase started"));
+FBugSplatBreadcrumbs::Add(TEXT("Purchase started"), TEXT("store"), EBugSplatBreadcrumbLevel::Info, { { TEXT("sku"), TEXT("gems_100") } });
+```
+
+While breadcrumbs are off, `Add` does nothing, so calls can stay in your game. Breadcrumbs are attached as `breadcrumbs.bsb` on the same platforms as replay. For the automatic sources, `OnBeforeAdd` and custom crash handling, see the full [Replay and Breadcrumbs](https://docs.bugsplat.com/sdks/game-development/unreal-engine/replay-and-breadcrumbs) documentation.
+
 ## 🏃 Usage
 
 Once you've installed the plugin, add the following C++ snippet to your game to generate a sample crash.

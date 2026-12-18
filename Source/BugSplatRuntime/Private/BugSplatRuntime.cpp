@@ -2,6 +2,8 @@
 
 #include "BugSplatRuntime.h"
 #include "BugSplatEditorSettings.h"
+#include "BugSplatReplayModule.h"
+#include "BugSplatBreadcrumbs.h"
 #include "BugSplatEndpointUrl.h"
 
 #include "Developer/Settings/Public/ISettingsModule.h"
@@ -10,6 +12,7 @@
 #include "UObject/UObjectGlobals.h"
 #include "CoreMinimal.h"
 #include "HAL/FileManager.h"
+#include "HAL/PlatformFileManager.h"
 #include "Misc/Paths.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Runtime/Core/Public/GenericPlatform/GenericPlatformCrashContext.h"
@@ -23,10 +26,13 @@
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/CommandLine.h"
+#include "Misc/CoreDelegates.h"
 
 #if PLATFORM_IOS
 #import <Foundation/Foundation.h>
 #import <BugSplat/BugSplat.h>
+#include "BugSplatSessionFiles.h"
+#include "HAL/PlatformOutputDevices.h"
 #endif
 
 #if PLATFORM_ANDROID
@@ -42,6 +48,15 @@
 DECLARE_LOG_CATEGORY_EXTERN(LogBugsplat, Verbose, All);
 
 DEFINE_LOG_CATEGORY(LogBugsplat);
+
+static FSimpleMulticastDelegate& BugSplatOnPostEngineInit()
+{
+#if ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8)
+	return FCoreDelegates::GetOnPostEngineInit();
+#else
+	return FCoreDelegates::OnPostEngineInit;
+#endif
+}
 
 // Common function to gather crash attributes
 TMap<FString, FString> FBugSplatRuntimeModule::GetCrashAttributes() const
@@ -220,7 +235,20 @@ TMap<FString, FString> FBugSplatRuntimeModule::GetCrashAttributes() const
 #if PLATFORM_IOS
 @interface BugSplatUnrealDelegate : NSObject <BugSplatDelegate>
 @property(nonatomic, strong) NSString* logFilePath;
+@property(nonatomic, strong) NSString* sessionsRoot;
+@property(nonatomic, assign) BOOL attachBreadcrumbs;
+@property(nonatomic, assign) BOOL attachReplay;
 @end
+
+static void BugSplatAddAttachment(NSMutableArray<BugSplatAttachment*>* Attachments, const TArray<uint8>& Bytes, NSString* Filename, NSString* ContentType)
+{
+	NSData* Data = [NSData dataWithBytes:Bytes.GetData() length:Bytes.Num()];
+	BugSplatAttachment* Attachment = [[BugSplatAttachment alloc] initWithFilename:Filename attachmentData:Data contentType:ContentType];
+	[Attachments addObject:Attachment];
+#if !__has_feature(objc_arc)
+	[Attachment release];
+#endif
+}
 
 @implementation BugSplatUnrealDelegate
 
@@ -249,21 +277,29 @@ TMap<FString, FString> FBugSplatRuntimeModule::GetCrashAttributes() const
 	NSLog(@"BugSplat: Will show submit crash report alert");
 }
 
-// Add attachment method for iOS
-- (BugSplatAttachment*)attachmentForBugSplat : (BugSplat*)bugSplat API_AVAILABLE(ios(13.0)) {
-	if (self.logFilePath) {
-		NSData* logData = [NSData dataWithContentsOfFile : self.logFilePath];
-		if (logData) {
-			NSLog(@"BugSplat: Attaching log file: %@", self.logFilePath);
-			return [[BugSplatAttachment alloc]initWithFilename:@"UnrealEngine.log"
-				attachmentData:logData
-				contentType : @"text/plain"];
-		}
-		else {
-			NSLog(@"BugSplat: Failed to read log file: %@", self.logFilePath);
-		}
+// The framework asks once per report, while -start handles what earlier runs left, and keeps its own copy of
+// the answer. sessionID is the id of the run the report is about, or nil for a report an older framework recorded.
+// Each file comes from that run or is left out.
+- (NSArray<BugSplatAttachment*>*)attachmentsForBugSplat : (BugSplat*)bugSplat sessionID : (NSUUID*)sessionID {
+	NSMutableArray<BugSplatAttachment*>* attachments = [NSMutableArray array];
+	if (!sessionID) {
+		return attachments;
 	}
-	return nil;
+
+	const FString SessionId([sessionID UUIDString]);
+	const FString SessionsRoot(self.sessionsRoot);
+	TArray<uint8> Bytes;
+	if (BugSplatSessionFiles::LoadLog(FString(self.logFilePath), SessionId, Bytes)) {
+		BugSplatAddAttachment(attachments, Bytes, @"UnrealEngine.log", @"text/plain");
+	}
+	if (self.attachBreadcrumbs && BugSplatSessionFiles::Load(SessionsRoot, SessionId, FBugSplatBreadcrumbs::GetFileName(), Bytes)) {
+		BugSplatAddAttachment(attachments, Bytes, FString(FBugSplatBreadcrumbs::GetFileName()).GetNSString(), @"application/octet-stream");
+	}
+	if (self.attachReplay && BugSplatSessionFiles::Load(SessionsRoot, SessionId, FBugSplatReplayModule::GetReplayFileName(), Bytes)) {
+		BugSplatAddAttachment(attachments, Bytes, FString(FBugSplatReplayModule::GetReplayFileName()).GetNSString(), @"application/octet-stream");
+	}
+	NSLog(@"BugSplat: Attaching %lu file(s) from the run the report is about", (unsigned long)attachments.count);
+	return attachments;
 }
 
 @end
@@ -289,12 +325,23 @@ void FBugSplatRuntimeModule::StartupModule()
 			BugSplatEditorSettings);
 	}
 
+#if !PLATFORM_IOS && !PLATFORM_ANDROID
+	PostEngineInitHandle = BugSplatOnPostEngineInit().AddRaw(this, &FBugSplatRuntimeModule::AddAttachmentsToCrashContext);
+#endif
+
 	ApplyCrashReportClientUrlOverride();
 
 #if PLATFORM_IOS
 	if (BugSplatEditorSettings->bEnableCrashReportingIos)
+	{
 		SetupCrashReportingIos();
-#endif	
+	}
+	else
+	{
+		// Nothing reads what earlier runs recorded while crash reporting is off.
+		BugSplatSessionFiles::RemoveOthers(BugSplatSessionFiles::GetRoot(), FString());
+	}
+#endif
 
 #if PLATFORM_ANDROID
 	if (!BugSplatEditorSettings->bEnableCrashReportingAndroid)
@@ -306,6 +353,11 @@ void FBugSplatRuntimeModule::StartupModule()
 
 void FBugSplatRuntimeModule::ShutdownModule()
 {
+	BugSplatOnPostEngineInit().Remove(PostEngineInitHandle);
+#if WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))
+	FGenericCrashContext::OnAdditionalCrashContextDelegate().Remove(CrashContextHandle);
+#endif
+
 	if (ISettingsModule* SettingsModule = FModuleManager::GetModulePtr<ISettingsModule>("Settings"))
 	{
 		SettingsModule->UnregisterSettings("Project", "Plugins", "BugSplat");
@@ -404,6 +456,189 @@ UBugSplatEditorSettings* FBugSplatRuntimeModule::GetSettings() const
 	return BugSplatEditorSettings;
 }
 
+#if WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))
+static bool ShouldAttachToEnsure(bool bEnabled, double& LastAttachedSeconds)
+{
+	const double Now = FPlatformTime::Seconds();
+	if (!bEnabled || Now - LastAttachedSeconds < 30.0)
+	{
+		return false;
+	}
+	LastAttachedSeconds = Now;
+	return true;
+}
+
+// One folder per process, so two instances crashing at once never move each other's copy.
+static FString CrashCopyPath(const FString& Directory, const TCHAR* FileName)
+{
+	return FPaths::Combine(Directory, TEXT("Report"), FString::FromInt(FPlatformProcess::GetCurrentProcessId()), FileName);
+}
+
+static void MoveIntoCrashReport(FCrashContextExtendedWriter& Writer, const FString& Path, const void* Buffer, int64 Size)
+{
+	if (!Buffer || Path.IsEmpty())
+	{
+		return;
+	}
+
+	IPlatformFile& PlatformFile = IPlatformFile::GetPlatformPhysical();
+	const FString Directory = FPaths::GetPath(Path);
+	if (!PlatformFile.CreateDirectoryTree(*Directory))
+	{
+		return;
+	}
+	{
+		TUniquePtr<IFileHandle> File(PlatformFile.OpenWrite(*Path));
+		if (!File || !File->Write(static_cast<const uint8*>(Buffer), Size))
+		{
+			return;
+		}
+	}
+	Writer.MoveFile(*Path);
+	PlatformFile.DeleteDirectory(*Directory);
+}
+#endif
+
+// The same condition as the file-backed branch in AddAttachmentsToCrashContext
+#if !(WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))) && PLATFORM_WINDOWS && ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 6
+// Removes the Root/Process/<process id> folders of processes that have exited.
+static void RemoveExitedProcessFolders(const FString& Root)
+{
+	IFileManager& FileManager = IFileManager::Get();
+	const FString ProcessRoot = FPaths::Combine(Root, TEXT("Process"));
+	TArray<FString> ProcessFolders;
+	FileManager.FindFiles(ProcessFolders, *FPaths::Combine(ProcessRoot, TEXT("*")), false, true);
+	for (const FString& Folder : ProcessFolders)
+	{
+		if (!Folder.IsNumeric() || !FPlatformProcess::IsApplicationRunning(uint32(FCString::Atoi64(*Folder))))
+		{
+			FileManager.DeleteDirectory(*FPaths::Combine(ProcessRoot, Folder), false, true);
+		}
+	}
+}
+
+static FString ProcessFolder(const FString& Root)
+{
+	RemoveExitedProcessFolders(Root);
+	return FPaths::Combine(Root, TEXT("Process"), FString::FromInt(FPlatformProcess::GetCurrentProcessId()));
+}
+#endif
+
+void FBugSplatRuntimeModule::AddAttachmentsToCrashContext()
+{
+	FBugSplatReplayModule& ReplayModule = FBugSplatReplayModule::Get();
+	const bool bReplay = ReplayModule.IsEnabled();
+	const bool bBreadcrumbs = FBugSplatBreadcrumbs::IsEnabled();
+
+#if !(WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))) && PLATFORM_WINDOWS && ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 6
+	// A feature that is off may have been on in an earlier run, and nothing else removes what that run left.
+	if (!bReplay)
+	{
+		// The replay module has no directory while it is off.
+		RemoveExitedProcessFolders(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("BugSplat"), TEXT("Replay")));
+	}
+	if (!bBreadcrumbs)
+	{
+		RemoveExitedProcessFolders(FBugSplatBreadcrumbs::GetDirectory());
+	}
+#endif
+
+	if (!bReplay && !bBreadcrumbs)
+	{
+		return;
+	}
+
+#if WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))
+	// The writer's buffer API appends its own extension, so each buffer is written out at crash time and moved in under its own name.
+	if (bReplay)
+	{
+		ReplayCrashPath = CrashCopyPath(ReplayModule.GetDirectory(), FBugSplatReplayModule::GetReplayFileName());
+	}
+	if (bBreadcrumbs)
+	{
+		BreadcrumbsCrashPath = CrashCopyPath(FBugSplatBreadcrumbs::GetDirectory(), FBugSplatBreadcrumbs::GetFileName());
+	}
+	bReplayOnEnsures = BugSplatEditorSettings->bReplayOnEnsures;
+	bBreadcrumbsOnEnsures = BugSplatEditorSettings->bBreadcrumbsOnEnsures;
+	CrashContextHandle = FGenericCrashContext::OnAdditionalCrashContextDelegate().AddLambda([this](FCrashContextExtendedWriter& Writer)
+	{
+		// The context type isn't passed to this delegate; FDebug::IsEnsuring() is true only inside FDebug::EnsureFailed, which reports ensures synchronously.
+		const bool bEnsure = FDebug::IsEnsuring() && !GIsCriticalError;
+
+		if (FBugSplatBreadcrumbs::HasEntries() && (!bEnsure || ShouldAttachToEnsure(bBreadcrumbsOnEnsures, LastEnsureBreadcrumbsSeconds)))
+		{
+			MoveIntoCrashReport(Writer, BreadcrumbsCrashPath, FBugSplatBreadcrumbs::GetBuffer(), FBugSplatBreadcrumbs::GetBufferSize());
+		}
+
+		if (ReplayCrashPath.IsEmpty() || (bEnsure && !ShouldAttachToEnsure(bReplayOnEnsures, LastEnsureReplaySeconds)))
+		{
+			return;
+		}
+
+		FBugSplatReplayModule& Replay = FBugSplatReplayModule::Get();
+		if (!bEnsure && GIsCriticalError)
+		{
+			// Continuable reports such as stalls also reach this delegate, so only fatal errors stop the recorder; the recorder stops itself on system errors.
+			Replay.StopForCrash();
+		}
+		MoveIntoCrashReport(Writer, ReplayCrashPath, Replay.GetReplayBuffer(), Replay.GetReplayBufferSize());
+	});
+#elif PLATFORM_WINDOWS && ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 6
+	// One folder per process, so simultaneous instances never write or move each other's files.
+	if (bReplay && ReplayModule.SetDirectory(ProcessFolder(ReplayModule.GetDirectory())))
+	{
+		const FString Path = ReplayModule.EnableReplayFile();
+		if (!Path.IsEmpty())
+		{
+			FGenericCrashContext::AddFile(Path);
+		}
+	}
+	if (bBreadcrumbs && FBugSplatBreadcrumbs::SetDirectory(ProcessFolder(FBugSplatBreadcrumbs::GetDirectory())))
+	{
+		const FString Path = FBugSplatBreadcrumbs::EnableFile();
+		if (!Path.IsEmpty())
+		{
+			FGenericCrashContext::AddFile(Path);
+		}
+	}
+#else
+	UE_LOG(LogBugsplat, Warning, TEXT("Replay and breadcrumbs are recorded but this engine version can't add them to crash reports on this platform"));
+#endif
+}
+
+#if PLATFORM_ANDROID
+// Receives the in-memory replay buffer. The bundled SDK can only attach files for now, so the buffer is mirrored to one file.
+static TArray<FString> GetReplayAttachments(const void* Buffer, int64 Size)
+{
+	TArray<FString> Attachments;
+	if (Buffer && Size > 0)
+	{
+		// The bundled Android SDK copies this file when it handles a crash, so the file has to be this run's from the start.
+		// An SDK that sends reports at the next launch would need each run's files kept apart.
+		const FString Path = FBugSplatReplayModule::Get().EnableReplayFile();
+		if (!Path.IsEmpty())
+		{
+			Attachments.Add(Path);
+		}
+	}
+	return Attachments;
+}
+
+static TArray<FString> GetBreadcrumbsAttachments()
+{
+	TArray<FString> Attachments;
+	if (FBugSplatBreadcrumbs::IsEnabled())
+	{
+		const FString Path = FBugSplatBreadcrumbs::EnableFile();
+		if (!Path.IsEmpty())
+		{
+			Attachments.Add(Path);
+		}
+	}
+	return Attachments;
+}
+#endif
+
 void FBugSplatRuntimeModule::SetupCrashReportingIos()
 {
 #if PLATFORM_IOS
@@ -411,15 +646,34 @@ void FBugSplatRuntimeModule::SetupCrashReportingIos()
 	FString AppName = BugSplatEditorSettings->BugSplatApp;
 	FString AppVersion = FString::Printf(TEXT("%s-ios"), *BugSplatEditorSettings->BugSplatVersion);
 
+	// A report is sent at the next launch, so this run records into a folder named by the id its report will carry.
+	const FString SessionId([[BugSplat shared].sessionID UUIDString]);
+	const FString SessionsRoot = BugSplatSessionFiles::GetRoot();
+	const FString SessionFolder = BugSplatSessionFiles::GetFolder(SessionsRoot, SessionId);
+	FBugSplatReplayModule& ReplayModule = FBugSplatReplayModule::Get();
+	const bool bReplay = ReplayModule.IsEnabled();
+	const bool bBreadcrumbs = FBugSplatBreadcrumbs::IsEnabled();
+	if (bBreadcrumbs && FBugSplatBreadcrumbs::SetDirectory(SessionFolder))
+	{
+		FBugSplatBreadcrumbs::EnableFile();
+	}
+	if (bReplay && ReplayModule.SetDirectory(SessionFolder))
+	{
+		ReplayModule.EnableReplayFile();
+	}
+
+	// The next launch attaches this run's log only if it finds this line in it.
+	const FString LogFilePath = FPlatformOutputDevices::GetAbsoluteLogFilename();
+	UE_LOG(LogBugsplat, Log, TEXT("%s"), *BugSplatSessionFiles::GetLogMarker(SessionId));
+
 	dispatch_async(dispatch_get_main_queue(), ^
 		{
-			// Get the log file path
-			FString LogFilePath = FPaths::ConvertRelativePathToFull(FPaths::ProjectLogDir() / FApp::GetProjectName() + TEXT(".log"));
-			NSString * nsLogFilePath = [NSString stringWithUTF8String : TCHAR_TO_UTF8(*LogFilePath)];
-
-			// Create and set the delegate
+			// Create and set the delegate. The framework holds it weakly, so it is never released.
 			BugSplatUnrealDelegate * delegate = [[BugSplatUnrealDelegate alloc]init];
-			delegate.logFilePath = nsLogFilePath;
+			delegate.logFilePath = LogFilePath.GetNSString();
+			delegate.sessionsRoot = SessionsRoot.GetNSString();
+			delegate.attachBreadcrumbs = bBreadcrumbs;
+			delegate.attachReplay = bReplay;
 			[[BugSplat shared]setDelegate:delegate];
 
 			// Configure BugSplat options if needed
@@ -449,6 +703,10 @@ void FBugSplatRuntimeModule::SetupCrashReportingIos()
 
 			// Start BugSplat after configuration
 			[[BugSplat shared]start];
+
+			// start has asked the delegate about every report earlier runs left, and keeps its own copies,
+			// so only this run's folder is still needed.
+			BugSplatSessionFiles::RemoveOthers(SessionsRoot, SessionId);
 		});
 #endif
 }
@@ -480,10 +738,17 @@ void FBugSplatRuntimeModule::SetupCrashReportingAndroid()
 
 	FString LogFile = FPaths::ConvertRelativePathToFull(FAndroidOutputDevices::GetAbsoluteLogFilename());
 
-	// Create string array with single log file
-	jobjectArray AttachmentArray = Env->NewObjectArray(1,
-		Env->FindClass("java/lang/String"),
-		*FJavaClassObject::GetJString(LogFile));
+	TArray<FString> Attachments;
+	Attachments.Add(LogFile);
+	FBugSplatReplayModule& ReplayModule = FBugSplatReplayModule::Get();
+	Attachments.Append(GetReplayAttachments(ReplayModule.GetReplayBuffer(), ReplayModule.GetReplayBufferSize()));
+	Attachments.Append(GetBreadcrumbsAttachments());
+
+	jobjectArray AttachmentArray = Env->NewObjectArray(Attachments.Num(), Env->FindClass("java/lang/String"), nullptr);
+	for (int32 Index = 0; Index < Attachments.Num(); ++Index)
+	{
+		Env->SetObjectArrayElement(AttachmentArray, Index, *FJavaClassObject::GetJString(Attachments[Index]));
+	}
 
 	// Update method signature to include Map parameter
 	jmethodID InitBugSplatMethod = FJavaWrapper::FindStaticMethod(Env, BugSplatClass, "init",
