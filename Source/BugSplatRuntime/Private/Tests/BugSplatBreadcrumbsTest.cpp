@@ -75,7 +75,7 @@ bool FBugSplatBreadcrumbsLogLinesTest::RunTest(const FString& Parameters)
 	const bool bLogLines = bBreadcrumbs && Settings->bBreadcrumbsLog && Settings->BreadcrumbsLogLevel <= EBugSplatBreadcrumbLevel::Error;
 
 	FBugSplatBreadcrumbs::Add(TEXT("BugSplatTestBreadcrumb"));
-	TestEqual(TEXT("The breadcrumb is in the buffer"), BugSplatBreadcrumbsTest::BufferContains("BugSplatTestBreadcrumb"), bBreadcrumbs);
+	TestEqual(TEXT("The event is in the buffer"), BugSplatBreadcrumbsTest::BufferContains("BugSplatTestBreadcrumb"), bBreadcrumbs);
 
 	{
 		// Logged directly, because the framework lowers expected UE_LOG errors to Verbose, below the level that is kept.
@@ -83,7 +83,7 @@ bool FBugSplatBreadcrumbsLogLinesTest::RunTest(const FString& Parameters)
 		GLog->Log(LogTemp.GetCategoryName(), ELogVerbosity::Error, TEXT("BugSplatTestLogLine"));
 		GLog->Flush();
 	}
-	TestEqual(TEXT("The log line is in the buffer"), BugSplatBreadcrumbsTest::BufferContains("BugSplatTestLogLine"), bLogLines);
+	TestEqual(TEXT("The log message is in the buffer"), BugSplatBreadcrumbsTest::BufferContains("BugSplatTestLogLine"), bLogLines);
 	return true;
 }
 
