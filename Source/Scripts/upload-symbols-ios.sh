@@ -18,7 +18,7 @@ usage(){
   -i  required  BugSplat client ID
   -s  required  BugSplat client secret
   -p  required  Path to dSYM file or directory
-  -u  required  Path to symbol uploader executable
+  -u  required  Path to the BugSplat CLI (bugsplat) executable
 " | column -t -s ";"
 }
 
@@ -86,7 +86,20 @@ echo "Application: $PRODUCT_NAME"
 echo "Version: $APP_VERSION"
 echo "dSYM Path: $DSYM_PATH"
 
-# Directly invoke the uploader with the provided parameters
-$UPLOADER -b $BUGSPLAT_DATABASE -a $PRODUCT_NAME -v "$APP_VERSION" -f "$DSYM_PATH" -i $BUGSPLAT_CLIENT_ID -s "$BUGSPLAT_CLIENT_SECRET"
+# Invoke the BugSplat CLI with the provided parameters. -f is a glob relative to -d: for a
+# dSYM bundle or file, split the path into its folder and its name; for a folder that holds
+# dSYMs, search it recursively.
+DSYM_PATH="${DSYM_PATH%/}"
+case "$DSYM_PATH" in
+  *.dSYM) SEARCH_DIR="$(dirname "$DSYM_PATH")"; SEARCH_GLOB="$(basename "$DSYM_PATH")" ;;
+  *) if [ -d "$DSYM_PATH" ]; then
+       SEARCH_DIR="$DSYM_PATH"; SEARCH_GLOB="**/*.dSYM"
+     else
+       SEARCH_DIR="$(dirname "$DSYM_PATH")"; SEARCH_GLOB="$(basename "$DSYM_PATH")"
+     fi ;;
+esac
+"$UPLOADER" symbols upload -b "$BUGSPLAT_DATABASE" -a "$PRODUCT_NAME" -v "$APP_VERSION" \
+  -d "$SEARCH_DIR" -f "$SEARCH_GLOB" \
+  --client-id "$BUGSPLAT_CLIENT_ID" --client-secret "$BUGSPLAT_CLIENT_SECRET"
 
 echo "Symbol upload complete"

@@ -57,7 +57,66 @@ To configure `CrashReportClient` to post to BugSplat, the `DataRouterUrl` value 
 
 To test against a local BugSplat stack, set the `BUGSPLAT_SCHEME` and `BUGSPLAT_PORT` environment variables before launching a Windows, macOS, or Linux game. `BUGSPLAT_SCHEME` is `http` or `https`, and `BUGSPLAT_PORT` is a port from 1 to 65535. They change only the scheme and port of the crash report URL; the host is always `<database>.bugsplat.com`, with the `Database` from your project settings. For example, set `Database` to `local`, map `local.bugsplat.com` to `127.0.0.1` in the hosts file of the machine running the game, and set `BUGSPLAT_SCHEME=http` and `BUGSPLAT_PORT=8080` to post to `http://local.bugsplat.com:8080`. Without the hosts entry, `local.bugsplat.com` resolves to BugSplat's servers. The game reads the variables at startup, so they work with an already-packaged build and don't change its ini files. Each variable is optional, and an invalid value is ignored with a warning in the game's log. Both need Unreal Engine 5.4 or later; on older engines they are ignored with a warning.
 
-In order to get function names and line numbers in crash reports, you'll need to upload your game's `.exe`, `.dll`, and `.pdb` files. To upload debug symbols for reach build, ensure that the `Enable Automatic Symbol Uploads` option is selected. When selected, a script to execute [symbol-upload](https://github.com/BugSplat-Git/symbol-upload) will be added to the `PostBuildSteps` field in `BugSplat.uplugin`. The symbol upload script will run automatically when your game is built.
+In order to get function names and line numbers in crash reports, you'll need to upload your game's `.exe`, `.dll`, and `.pdb` files. To upload debug symbols for reach build, ensure that the `Enable Automatic Symbol Uploads` option is selected. When selected, the plugin writes a script that runs `bugsplat symbols upload` from the [BugSplat CLI](https://github.com/BugSplat-Git/bugsplat-cli), and the `PostBuildSteps` in `BugSplat.uplugin` run it automatically when your game is built. Before each build, the `PreBuildSteps` download the BugSplat CLI version the plugin pins to `Source/ThirdParty/SymUploader` if it isn't there yet, and check the download's SHA-256.
+
+> [!NOTE]
+> Earlier versions of the plugin used the [symbol-upload](https://github.com/BugSplat-Git/symbol-upload) tool. After upgrading, change any BugSplat setting in Project Settings (for example, toggle `Enable Automatic Symbol Uploads` off and on) so the plugin rewrites its upload script for the BugSplat CLI. Until then, symbol uploads are skipped with a warning.
+
+#### Ensure Reporting
+
+Unreal's `ensure`, `ensureMsgf`, `ensureAlways`, and `ensureAlwaysMsgf` macros are non-fatal assertions that log errors without crashing your game. BugSplat can capture these as crash reports so you can track issues in production without impacting players.
+
+On Windows, ensure failures record a minidump by default, and `CrashReportClient` submits it to BugSplat. The game reads this from `Ensure.RecordDump` in the `[CrashReportClient]` section of its own engine configuration (for example your project's `Config/DefaultEngine.ini`), so set `Ensure.RecordDump=false` there if you want ensure reports without a minidump.
+
+**Shipping Builds**
+
+By default, assertions are compiled out in Shipping builds. To enable ensure reporting in Shipping, add `bUseChecksInShipping = true` to your `*.Target.cs` file. This also turns on `check` (fatal) assertions; ensures follow it because `USE_ENSURES_IN_SHIPPING` defaults to `USE_CHECKS_IN_SHIPPING`:
+
+```csharp
+public class MyGameTarget : TargetRules
+{
+    public MyGameTarget(TargetInfo Target) : base(Target)
+    {
+        Type = TargetType.Game;
+        bUseChecksInShipping = true;
+    }
+}
+```
+
+`bUseChecksInShipping` needs a unique build environment, so it works with an engine built from source. With an installed engine from the Epic Games Launcher, UnrealBuildTool rejects the target because it shares the engine's precompiled build environment.
+
+**Runtime Configuration**
+
+The following CVars control ensure reporting behavior at runtime:
+
+| CVar | Default | Description |
+|------|---------|-------------|
+| `core.EnsuresAreErrors` | `1` | When enabled, ensure failures are logged as errors and submitted as crash reports. Set to `0` to log them as warnings and submit no report. |
+| `core.EnsureAlwaysEnabled` | `true` | Controls whether `ensureAlways` fires repeatedly or once per callsite. |
+
+The `-nocrashreports` command-line flag stops ensure reports. Crashes and failed `check` assertions are still reported.
+
+Unreal also limits ensure reports on its own: it sends none while a debugger is attached, and it considers only the first four ensure failures it handles in each session, skipping any whose message and call stack match one it already sent.
+
+**Volume Management**
+
+To control the volume of ensure reports, you can use any of the following strategies:
+
+- `HandleEnsurePercent=N` in your project's `DefaultEngine.ini` under `[Core.System]`, or the `-HandleEnsurePercent=N` launch argument, to handle only N percent of ensures (0-100). The config value takes priority over the argument.
+- Set `core.EnsuresAreErrors=0` to stop submitting ensure reports while still logging them (as warnings)
+- Set `core.EnsureAlwaysEnabled=false` to convert repeated `ensureAlways` reporting to single-occurrence
+
+**Testing**
+
+To verify ensure reporting is working, add the following to your source code and run a packaged build:
+
+```cpp
+ensure(false && "BugSplat test ensure");
+```
+
+After running, confirm the report appears on the [Crashes](https://app.bugsplat.com/v2/crashes) page.
+
+For more details, see the full [Unreal Assert, Check, and Ensure Reporting](https://docs.bugsplat.com/introduction/getting-started/integrations/game-development/unreal-engine/unreal-assert-check-and-ensure-reporting) documentation.
 
 #### macOS
 
@@ -75,6 +134,8 @@ Before attempting to use the BugSplat plugin to capture crashes on Mobile, pleas
 To enable crash reporting, ensure the `Enable iOS Crash Reporting` and `Enable Android Crash Reporting` options are selected. Also, ensure that `Enable Automatic Symbol Uploads` is checked so that your crash reports contain function names and line numbers.
 
 #### iOS
+
+iOS crash reporting needs Unreal Engine 5.3 or newer, with the modern Xcode workflow that 5.3 turned on by default. For iOS games on Unreal Engine 5.2 or older, use [version 1.10.0](https://github.com/BugSplat-Git/bugsplat-unreal/releases/tag/v1.10.0) of the plugin.
 
 > [!NOTE]
 > The Unreal iOS project's build process includes a `Build Phase called Generate dSYM for archive, and strip`, which executes after the Unreal PostBuildSteps. However, this Build Phase must complete before the `dSYM` file (debug symbols) is generated. Due to this timing, BugSplat cannot upload the `dSYM` immediately during the initial build. Instead, BugSplat will upload the `dSYM` during the next incremental build in Xcode. Alternatively, you can follow the [example](https://github.com/BugSplat-Git/bugsplat-apple/blob/main/Symbol_Upload_Examples/Build-Phase-symbol-upload.sh) in our bugsplat-apple repo to configure a custom Build Phase for symbol uploads.
