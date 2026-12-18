@@ -363,19 +363,13 @@ BugSplat can provide instructions for implementing Unreal crash reporting on Xbo
 
 ### Replay (experimental)
 
-Replay attaches the last few seconds of screenshots to each crash report so you can see what was on screen before the crash. It is off by default, and experimental: its settings, API and file format may change.
+Replay attaches the last few seconds of screenshots to each crash report as `replay.bsr`, so you can see what was on screen before the crash. It is off by default, and experimental: its settings, API and file format may change.
 
-> **Privacy:** Replay takes screenshots of everything your game shows on screen. That includes personal data a player types and any names, chat, account or payment details the game displays. Before you turn it on, find the screens that show personal data and pause replay while they are open, as described below.
+> **Privacy:** Replay takes screenshots of everything your game shows on screen, including names, chat, payment details and anything a player types. Pause replay while those screens are open.
 
-While the game runs, the plugin keeps a small ring of low frame rate JPEG screenshots in memory; nothing is uploaded unless a crash report is sent.
+To turn it on, select `Enable Replay` in the `Replay (Experimental)` section of the BugSplat project settings. Nothing is uploaded unless a crash report is sent.
 
-To turn it on, select `Enable Replay` in the `Replay (Experimental)` section of the BugSplat project settings. The defaults keep 20 frames, one per second, scaled so the long edge is at most 640 px, at JPEG quality 60, with 96 KiB reserved per frame (about 1.9 MiB in total). `Frame Interval (ms)`, `Frames Kept`, `Frame Slot Size (KiB)`, `Max Frame Size (px)` and `JPEG Quality` can be changed in the same section. A frame larger than its slot is re-encoded once at lower quality and dropped if it still doesn't fit. The buffer is capped at 16 MiB.
-
-All frames travel in one attachment, `replay.bsr`, so the replay adds at most one file to a report however many frames you keep. Capture reads the back buffer back from the GPU asynchronously and encodes on a background thread, so it does not stall the game or render thread. Replay doesn't record in the editor, or while HDR output is enabled.
-
-By default the replay is only added to crash reports, not to reports for non-fatal ensures. Select `Include On Ensures` to add it to ensure reports too, at most once every 30 seconds; writing it briefly blocks the thread that hit the ensure. This setting applies to Unreal Engine 5.8 and newer.
-
-Pause capture while your game shows screens you don't want in crash reports, such as chat, account or payment details, and resume it afterwards. Frames captured before the pause are kept. From Blueprint, use the `Pause BugSplat Replay` and `Resume BugSplat Replay` nodes. From C++, add `BugSplatReplay` to your module's dependencies and call:
+Pause and resume capture from Blueprint with the `Pause BugSplat Replay` and `Resume BugSplat Replay` nodes. From C++, add `BugSplatReplay` to your module's dependencies and call:
 
 ```cpp
 #include "BugSplatReplay.h"
@@ -384,26 +378,17 @@ UBugSplatReplay::Pause();
 UBugSplatReplay::Resume();
 ```
 
-| Platform | How replay and breadcrumbs reach the crash report |
-|----------|-----------------------------------------|
-| Windows, macOS and Linux, Unreal Engine 5.8 and newer | Written from memory into the report when the crash is handled. Nothing is written to disk while the game runs. |
-| Windows, Unreal Engine 5.6 and 5.7 | One file each per process in `Saved/BugSplat/Replay/Process/<process id>` and `Saved/BugSplat/Breadcrumbs/Process/<process id>`, updated in place and moved into the report at crash time. The replay file is updated after every frame. The breadcrumb file is updated by a background thread about 50 ms after each change, and written out in full when the engine starts handling a crash or an ensure, before it collects the file. The engine also moves these files into ensure reports; the plugin writes fresh copies afterwards. Folders left by processes that have exited are removed at the next launch. |
-| Android | One file each in `Saved/BugSplat/Replay` and `Saved/BugSplat/Breadcrumbs`, attached by the BugSplat Android SDK. On Unreal Engine 5.6 and newer the breadcrumbs live in a memory-mapped file, so the file is current after every breadcrumb; on older versions it is updated by a background thread about 50 ms after each change. The previous run's files are left untouched for the first 5 seconds after launch so the SDK can upload them with the previous run's report, so a crash in those 5 seconds carries the previous run's files. |
-| iOS | Not attached. The iOS crash reporter supports a single attachment, which the plugin uses for the log. Turn replay off for iOS with `bEnableReplay=False` under `[/Script/BugSplatRuntime.BugSplatEditorSettings]` in `Config/IOS/IOSEngine.ini`. |
-
-On older engine versions the replay and breadcrumbs are recorded but not attached, because those versions don't let a plugin add a file to the crash report folder.
-
-The recorder runs on any target where the engine can read back the viewport. If your crash handling is custom, `FBugSplatReplayModule` in the `BugSplatReplay` module exposes the replay buffer (`GetReplayBuffer`, `GetReplayBufferSize`), which stays at a fixed address for the life of the process and can be copied as is into a report as `replay.bsr`. Call `StopForCrash` first. If your handler can only attach files, `EnableReplayFile` keeps one copy on disk and returns its path, and `SetDirectory` chooses where it goes.
+Replay is attached on Windows (Unreal Engine 5.6 and newer), macOS and Linux (5.8 and newer) and Android. It isn't attached on iOS. For the settings, ensure reports and custom crash handling, see the full [Replay and Breadcrumbs](https://docs.bugsplat.com/sdks/game-development/unreal-engine/replay-and-breadcrumbs) documentation.
 
 ### Breadcrumbs (experimental)
 
-Breadcrumbs are short messages that show what your game was doing before a crash, such as a map load, a purchase or a warning in the log. They are off by default, and experimental: their settings, API and file format may change. They work with or without replay.
+Breadcrumbs add short messages to each crash report that show what your game was doing before the crash, such as a map load, a purchase or a log warning. They are off by default, and experimental: their settings, API and file format may change.
 
-> **Privacy:** Breadcrumbs can contain personal data. Log lines, network errors and ensure messages are copied as they are, and they can include player names, IP addresses or file paths. Before you turn breadcrumbs on, check what your game logs at warning level and above. To leave log lines out, clear `Log Lines`. To change or drop single entries, bind `OnBeforeAdd`, as described below.
+> **Privacy:** Breadcrumbs can contain personal data. Log lines, network errors and ensure messages are copied as they are, and can include player names, IP addresses or file paths. To leave log lines out, clear `Log Lines`.
 
-To turn them on, select `Enable Breadcrumbs` in the `Breadcrumbs (Experimental)` section of the BugSplat project settings. The plugin then keeps the latest 128 breadcrumbs and 256 log lines in a fixed 768 KiB buffer in memory and adds it to crash reports as one attachment, `breadcrumbs.bsb`. Nothing is uploaded unless a crash report is sent. Breadcrumbs and replay frames are timed by the same clock, so the two line up.
+To turn them on, select `Enable Breadcrumbs` in the `Breadcrumbs (Experimental)` section of the BugSplat project settings. The plugin then records map loads, network failures, log lines at warning level and above, and other events.
 
-Add your own breadcrumbs from Blueprint with the `Add Breadcrumb` node, or from C++ after adding `BugSplatBreadcrumbs` to your module's dependencies:
+Add your own from Blueprint with the `Add Breadcrumb` node, or from C++ after adding `BugSplatBreadcrumbs` to your module's dependencies:
 
 ```cpp
 #include "BugSplatBreadcrumbs.h"
@@ -412,11 +397,7 @@ FBugSplatBreadcrumbs::Add(TEXT("Purchase started"));
 FBugSplatBreadcrumbs::Add(TEXT("Purchase started"), TEXT("store"), EBugSplatBreadcrumbLevel::Info, { { TEXT("sku"), TEXT("gems_100") } });
 ```
 
-You can call `Add` from any thread. While breadcrumbs are off, `Add` and the Blueprint node do nothing, so you can leave the calls in your game. A breadcrumb that is the same as the one before it is kept once with a repeat count, and so is a repeated log line. To change or drop breadcrumbs and log lines before they are kept, for example to remove personal data, bind `FBugSplatBreadcrumbs::OnBeforeAdd` once at startup. It receives each entry with `bIsLogLine` set for log lines, can change it, and returns `false` to drop it. Log lines reach it on whichever thread logged them, so keep the handler thread-safe and quick.
-
-With breadcrumbs on, the plugin also adds them for map loads, streaming levels, game state class changes, focus and background changes, memory warnings on iOS and Android, frames longer than 500 ms, network and travel failures, failed ensures, and log lines at warning level and above. Each source, log lines included, has its own setting in the same section, along with `Minimum Log Level` and `Long Frame Threshold (ms)`. Console commands are also available and off by default, because they can contain personal data. On Unreal Engine 5.8 and newer, breadcrumbs are added to ensure reports at most once every 30 seconds; turn that off with `Include On Ensures`. On Windows with Unreal Engine 5.6 and 5.7 the engine adds the breadcrumb file to every ensure report, and `Include On Ensures` has no effect.
-
-Breadcrumbs reach crash reports the same way replay does; see the table above. If your crash handling is custom, `FBugSplatBreadcrumbs::GetBuffer` and `GetBufferSize` return the buffer, which is never freed and can be copied as is into a report as `breadcrumbs.bsb`. `EnableFile` can move it once, into the file, so call `GetBuffer` when copying rather than keeping the pointer. If your handler can only attach files, `EnableFile` keeps one copy on disk and returns its path, and `SetDirectory` chooses where it goes. On Unreal Engine 5.6 and newer, except on Windows, that file is memory-mapped and always current. Elsewhere it trails by about 50 ms; call `FlushFile` from your crash handler to bring it up to date. Every helper respects `Enable Breadcrumbs`, even when called before the plugin's modules have started.
+While breadcrumbs are off, `Add` does nothing, so calls can stay in your game. Breadcrumbs are attached as `breadcrumbs.bsb` on the same platforms as replay. For the automatic sources, `OnBeforeAdd` and custom crash handling, see the full [Replay and Breadcrumbs](https://docs.bugsplat.com/sdks/game-development/unreal-engine/replay-and-breadcrumbs) documentation.
 
 ## 🏃 Usage
 
