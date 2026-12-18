@@ -384,7 +384,11 @@ void FBugSplatReplayRecorder::OnSystemEnsure()
 	if (!FilePath.IsEmpty())
 	{
 		RewriteStaleFile();
-		FileHoldUntil = FPlatformTime::Seconds() + FileHoldSeconds;
+		// After a failed write, frames keep trying to bring the file up to date instead.
+		if (!bFileBehind)
+		{
+			FileHoldUntil = FPlatformTime::Seconds() + FileHoldSeconds;
+		}
 	}
 	WriteLock.Unlock();
 }
