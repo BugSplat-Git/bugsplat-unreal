@@ -26,6 +26,7 @@ private:
 	void SetupCrashReportingIos();
 	void SetupCrashReportingAndroid();
 	void AddAttachmentsToCrashContext();
+	void ApplyCrashReportClientUrlOverride();
 
 	FDelegateHandle PostEngineInitHandle;
 	FDelegateHandle CrashContextHandle;

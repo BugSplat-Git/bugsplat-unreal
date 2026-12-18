@@ -4,6 +4,7 @@
 #include "BugSplatEditorSettings.h"
 #include "BugSplatReplayModule.h"
 #include "BugSplatBreadcrumbs.h"
+#include "BugSplatEndpointUrl.h"
 
 #include "Developer/Settings/Public/ISettingsModule.h"
 #include "UObject/CoreRedirects.h"
@@ -22,6 +23,7 @@
 #include "Misc/EngineVersion.h"
 #include "Misc/Guid.h"
 #include "HAL/PlatformMemory.h"
+#include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -331,6 +333,8 @@ void FBugSplatRuntimeModule::StartupModule()
 	PostEngineInitHandle = BugSplatOnPostEngineInit().AddRaw(this, &FBugSplatRuntimeModule::AddAttachmentsToCrashContext);
 #endif
 
+	ApplyCrashReportClientUrlOverride();
+
 #if PLATFORM_IOS
 	if (BugSplatEditorSettings->bEnableCrashReportingIos)
 	{
@@ -375,6 +379,78 @@ void FBugSplatRuntimeModule::ShutdownModule()
 	{
 		BugSplatEditorSettings = nullptr;
 	}
+}
+
+void FBugSplatRuntimeModule::ApplyCrashReportClientUrlOverride()
+{
+#if PLATFORM_WINDOWS || PLATFORM_MAC || PLATFORM_LINUX
+	// Desktop crashes are uploaded by CrashReportClient, a separate process that takes its
+	// DataRouterUrl from its own ini. The engine also writes this session's [CrashReportClient]
+	// config to GetCrashConfigFilePath(), copies that file into every crash report folder, and
+	// CrashReportClient applies it on top of its own ini (FCrashReportCoreConfig::SetProjectConfigOverrides).
+	// Writing DataRouterUrl there redirects this process's crashes at crash time, with no
+	// change to the packaged CrashReportClient ini.
+	const FString Scheme = FPlatformMisc::GetEnvironmentVariable(FBugSplatEndpointUrl::SchemeVariableName);
+	const FString Port = FPlatformMisc::GetEnvironmentVariable(FBugSplatEndpointUrl::PortVariableName);
+	if (Scheme.IsEmpty() && Port.IsEmpty())
+	{
+		return;
+	}
+
+#if ENGINE_MAJOR_VERSION < 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION < 4)
+	// Before 5.4, CrashReportClient reads DataRouterUrl only from its own engine ini, not from the
+	// per-session crash config, so writing it there would log success and change nothing.
+	UE_LOG(LogBugsplat, Warning, TEXT("Ignoring %s and %s: they need Unreal Engine 5.4 or later. Current engine version: %d.%d"), FBugSplatEndpointUrl::SchemeVariableName, FBugSplatEndpointUrl::PortVariableName, ENGINE_MAJOR_VERSION, ENGINE_MINOR_VERSION);
+#else
+	const bool bValidScheme = FBugSplatEndpointUrl::IsValidScheme(Scheme);
+	if (!bValidScheme && !Scheme.IsEmpty())
+	{
+		UE_LOG(LogBugsplat, Warning, TEXT("Ignoring %s=%s: it must be http or https"), FBugSplatEndpointUrl::SchemeVariableName, *Scheme);
+	}
+
+	const bool bValidPort = FBugSplatEndpointUrl::IsValidPort(Port);
+	if (!bValidPort && !Port.IsEmpty())
+	{
+		UE_LOG(LogBugsplat, Warning, TEXT("Ignoring %s=%s: it must be a port from 1 to 65535"), FBugSplatEndpointUrl::PortVariableName, *Port);
+	}
+
+	if (!bValidScheme && !bValidPort)
+	{
+		return;
+	}
+
+	if (!BugSplatEditorSettings->HasValidCrashReporterSettings())
+	{
+		UE_LOG(LogBugsplat, Warning, TEXT("Ignoring %s and %s: BugSplat Database, Application and Version are not configured"), FBugSplatEndpointUrl::SchemeVariableName, FBugSplatEndpointUrl::PortVariableName);
+		return;
+	}
+
+	const FString DataRouterUrl = FBugSplatEndpointUrl::Create(
+		BugSplatEditorSettings->BugSplatDatabase,
+		BugSplatEditorSettings->BugSplatApp,
+		BugSplatEditorSettings->BugSplatVersion,
+		Scheme,
+		Port);
+
+	// Keep anything the engine already wrote there (the game's own [CrashReportClient] section).
+	const FString CrashConfigFilePath = FGenericCrashContext::GetCrashConfigFilePath();
+	FConfigFile CrashConfigFile;
+	if (FPaths::FileExists(CrashConfigFilePath))
+	{
+		CrashConfigFile.Read(CrashConfigFilePath);
+	}
+	CrashConfigFile.SetString(TEXT("CrashReportClient"), TEXT("DataRouterUrl"), *DataRouterUrl);
+
+	if (CrashConfigFile.Write(CrashConfigFilePath))
+	{
+		UE_LOG(LogBugsplat, Log, TEXT("%s or %s is set: crash reports will be posted to %s"), FBugSplatEndpointUrl::SchemeVariableName, FBugSplatEndpointUrl::PortVariableName, *DataRouterUrl);
+	}
+	else
+	{
+		UE_LOG(LogBugsplat, Warning, TEXT("Could not write %s; %s and %s are not applied"), *CrashConfigFilePath, FBugSplatEndpointUrl::SchemeVariableName, FBugSplatEndpointUrl::PortVariableName);
+	}
+#endif // ENGINE_MAJOR_VERSION < 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION < 4)
+#endif
 }
 
 FBugSplatRuntimeModule& FBugSplatRuntimeModule::Get()
