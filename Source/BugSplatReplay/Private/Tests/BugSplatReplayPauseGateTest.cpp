@@ -95,6 +95,75 @@ bool FBugSplatReplayPauseGateTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Pauses undone by a resume that finished late"), Unblocked, 0);
 	}
 
+	// A capture request is only handed out while capture is open.
+	{
+		FBugSplatReplayPauseGate Gate;
+		std::atomic<bool> bRequested{ true };
+		TestTrue(TEXT("An open gate hands out the request"), Gate.TakeRequest(bRequested));
+		TestFalse(TEXT("The same request is handed out twice"), Gate.TakeRequest(bRequested));
+
+		bRequested = true;
+		Gate.Pause();
+		TestFalse(TEXT("A paused gate hands out the request"), Gate.TakeRequest(bRequested));
+		TestTrue(TEXT("The request is kept while capture is blocked"), bRequested.load());
+
+		const uint32 Ticket = Gate.BeginResume();
+		TestFalse(TEXT("The request is handed out before the resume finishes"), Gate.TakeRequest(bRequested));
+		Gate.FinishResume(Ticket);
+		TestTrue(TEXT("The request is handed out once the resume finished"), Gate.TakeRequest(bRequested));
+	}
+
+	// The same on two threads. The other thread stands in for the render thread and asks for the request while this
+	// one pauses. Once Pause has returned, a request that is asked for must not be handed out.
+	if (FPlatformProcess::SupportsMultithreading())
+	{
+		FBugSplatReplayPauseGate Gate;
+		std::atomic<bool> bRequested{ false };
+		std::atomic<int32> Started{ 0 };
+		std::atomic<int32> PausedRound{ 0 };
+		std::atomic<int32> Asked{ 0 };
+		std::atomic<int32> HandedOutLate{ 0 };
+		std::atomic<bool> bDone{ false };
+		TFuture<void> Taker = Async(EAsyncExecution::Thread, [&Gate, &bRequested, &Started, &PausedRound, &Asked, &HandedOutLate, &bDone]()
+		{
+			while (!bDone)
+			{
+				const int32 Round = Started;
+				if (Round == Asked)
+				{
+					FPlatformProcess::YieldThread();
+					continue;
+				}
+				const bool bPauseReturned = PausedRound == Round;
+				if (Gate.TakeRequest(bRequested) && bPauseReturned)
+				{
+					++HandedOutLate;
+				}
+				Asked = Round;
+			}
+		});
+
+		constexpr int32 Rounds = 100000;
+		for (int32 Round = 1; Round <= Rounds; ++Round)
+		{
+			bRequested = true;
+			Started = Round;
+			for (int32 Spin = Round % 64; Spin > 0 && Asked != Round; --Spin)
+			{
+			}
+			Gate.Pause();
+			PausedRound = Round;
+			while (Asked != Round)
+			{
+				FPlatformProcess::YieldThread();
+			}
+			Gate.FinishResume(Gate.BeginResume());
+		}
+		bDone = true;
+		Taker.Wait();
+		TestEqual(TEXT("Requests handed out after Pause returned"), HandedOutLate.load(), 0);
+	}
+
 	return true;
 }
 

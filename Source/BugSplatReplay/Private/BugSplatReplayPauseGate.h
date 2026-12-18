@@ -32,6 +32,15 @@ public:
 		return State.compare_exchange_strong(Ticket, Ticket & ~Blocked);
 	}
 
+	/**
+	 * Takes a pending capture request, unless capture is blocked. The gate is read again once the request is
+	 * taken, so a pause that lands between the two stops the capture. Returns true when a capture may start.
+	 */
+	bool TakeRequest(std::atomic<bool>& bRequested) const
+	{
+		return !IsBlocked() && bRequested.exchange(false) && !IsBlocked();
+	}
+
 	/** True when the latest call was Pause. */
 	bool IsPaused() const
 	{

@@ -528,7 +528,9 @@ void FBugSplatReplayRecorder::Capture_RenderThread(SWindow& Window, FRHITexture*
 		return;
 	}
 
-	if (bWorkerBusy || PauseGate.IsBlocked() || IsCrashing() || !BackBuffer || !bCaptureRequested.exchange(false))
+	// A capture only starts while the gate is open. A pause that lands after this line finds the copy of this frame
+	// already decided, and this frame is one the game submitted before it paused.
+	if (bWorkerBusy || IsCrashing() || !BackBuffer || !PauseGate.TakeRequest(bCaptureRequested))
 	{
 		return;
 	}
