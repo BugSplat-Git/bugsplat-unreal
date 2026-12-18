@@ -16,16 +16,16 @@
 #include "Misc/App.h"
 #include "GenericPlatform/GenericPlatformOutputDevices.h"
 
-void UBugSplatFeedback::PostFeedback(const FString& Title, const FString& Description, const TArray<FString>& Attachments, const FString& User, const FString& Email, const FString& AppKey, const TMap<FString, FString>& CustomAttributes)
+void UBugSplatFeedback::PostFeedback(const FString& Group, const FString& Description, const TArray<FString>& Attachments, const FString& User, const FString& Email, const FString& AppKey, const TMap<FString, FString>& CustomAttributes)
 {
-	PostFeedbackWithCallback(Title, Description, Attachments, User, Email, AppKey, CustomAttributes, FBugSplatFeedbackComplete());
+	PostFeedbackWithCallback(Group, Description, Attachments, User, Email, AppKey, CustomAttributes, FBugSplatFeedbackComplete());
 }
 
-void UBugSplatFeedback::PostFeedbackWithCallback(const FString& Title, const FString& Description, const TArray<FString>& Attachments, const FString& User, const FString& Email, const FString& AppKey, const TMap<FString, FString>& CustomAttributes, const FBugSplatFeedbackComplete& OnComplete)
+void UBugSplatFeedback::PostFeedbackWithCallback(const FString& Group, const FString& Description, const TArray<FString>& Attachments, const FString& User, const FString& Email, const FString& AppKey, const TMap<FString, FString>& CustomAttributes, const FBugSplatFeedbackComplete& OnComplete)
 {
-	if (Title.IsEmpty())
+	if (Group.IsEmpty())
 	{
-		UE_LOG(LogTemp, Warning, TEXT("BugSplat: Feedback title is empty, not submitting"));
+		UE_LOG(LogTemp, Warning, TEXT("BugSplat: Feedback group is empty, not submitting"));
 		OnComplete.ExecuteIfBound(false, 0);
 		return;
 	}
@@ -86,7 +86,7 @@ void UBugSplatFeedback::PostFeedbackWithCallback(const FString& Title, const FSt
 	AddField(TEXT("database"), Database);
 	AddField(TEXT("appName"), AppName);
 	AddField(TEXT("appVersion"), AppVersion);
-	AddField(TEXT("title"), Title);
+	AddField(TEXT("group"), Group);
 
 	if (!Description.IsEmpty())
 	{
