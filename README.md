@@ -386,7 +386,7 @@ Breadcrumbs are one timeline of what happened before the crash: events the plugi
 
 > **Privacy:** Breadcrumbs can contain personal data. Log messages, network errors and ensure messages are copied as they are, and can include player names, IP addresses or file paths. To leave log messages out, clear `Log Lines`.
 
-To turn them on, select `Enable Breadcrumbs` in the `Breadcrumbs (Experimental)` section of the BugSplat project settings. The plugin then adds breadcrumbs for map loads, network failures and other events, and for log messages at warning level and above, with the log category in their data. The latest 256 are kept; `Breadcrumb Slots` changes that number.
+To turn them on, select `Enable Breadcrumbs` in the `Breadcrumbs (Experimental)` section of the BugSplat project settings. The plugin then adds breadcrumbs for map loads, network failures and other events, and for log messages at warning level and above, with the log category in their data. The latest 256 are kept.
 
 For steps your log doesn't contain, add your own breadcrumbs from Blueprint with the `Add Breadcrumb` node, or from C++ after adding `BugSplatBreadcrumbs` to your module's dependencies:
 

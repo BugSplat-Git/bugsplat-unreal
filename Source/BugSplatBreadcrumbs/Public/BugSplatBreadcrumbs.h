@@ -31,7 +31,7 @@ DECLARE_DELEGATE_RetVal_OneParam(bool, FBugSplatBeforeAddBreadcrumb, FBugSplatBr
 /**
  * Breadcrumbs are one timeline of what happened before the crash: events the plugin records on its own, the
  * game's log warnings and errors (added with category "log"), and breadcrumbs your code adds. The latest
- * Breadcrumb Slots of them are kept in one fixed-size in-memory buffer and added to crash reports as breadcrumbs.bsb. Their times come from FBugSplatSessionClock, the clock session
+ * 256 of them are kept in one fixed-size in-memory buffer and added to crash reports as breadcrumbs.bsb. Their times come from FBugSplatSessionClock, the clock session
  * replay uses, so they line up with the recording. Nothing is uploaded unless a crash report is sent.
  *
  * Experimental: the settings, API and file format may change. Breadcrumbs are off unless Enable Breadcrumbs

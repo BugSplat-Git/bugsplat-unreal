@@ -22,10 +22,8 @@ FBugSplatBeforeAddBreadcrumb FBugSplatBreadcrumbs::OnBeforeAdd;
 namespace BugSplatBreadcrumbs
 {
 	constexpr uint32 SlotSize = 2048;
-	constexpr int32 DefaultSlotCount = 256;
-	// One lane of 2,048-byte slots fits the format's 4 MiB with at most this many.
-	constexpr int32 MaxSlotCount = 2047;
-	constexpr uint32 DirtyWords = (MaxSlotCount + 63) / 64;
+	constexpr uint32 SlotCount = 256;
+	constexpr uint32 DirtyWords = SlotCount / 64;
 	constexpr int32 MaxCategoryBytes = BSB1_MAX_CATEGORY + 4;
 	constexpr int32 MaxTextBytes = SlotSize + 4;
 
@@ -36,7 +34,6 @@ namespace BugSplatBreadcrumbs
 		// Null until breadcrumbs are turned on. Crash handlers read this memory raw at any time, so it is never freed. It moves once, into the file mapping.
 		std::atomic<uint8*> Blob{ nullptr };
 		int64 Size = 0;
-		uint32 SlotCount = DefaultSlotCount;
 		uint32 SlotsOffset = 0;
 		FCriticalSection Lock;
 		uint64 Dirty[DirtyWords] = {};
@@ -50,9 +47,8 @@ namespace BugSplatBreadcrumbs
 		FString FilePath;
 		FString Directory;
 
-		void Allocate(int32 InSlotCount)
+		void Allocate()
 		{
-			SlotCount = uint32(FMath::Clamp(InSlotCount, 1, MaxSlotCount));
 			const bsb1_lane_config Lane = { BSB1_KIND_BREADCRUMBS, SlotCount, SlotSize };
 			Size = int64(bsb1_size(&Lane, 1));
 			uint8* Memory = static_cast<uint8*>(FMemory::Malloc(Size, 64));
@@ -363,7 +359,7 @@ namespace BugSplatBreadcrumbs
 
 			// A slot copied while it is being rewritten fails its checksum, and is marked dirty again by that write.
 			const uint8* Blob = S.Blob.load();
-			for (uint32 Slot = 0; Slot < S.SlotCount; ++Slot)
+			for (uint32 Slot = 0; Slot < SlotCount; ++Slot)
 			{
 				if (Dirty[Slot / 64] & (uint64(1) << (Slot % 64)))
 				{
@@ -586,7 +582,7 @@ namespace BugSplatBreadcrumbs
 		const int Result = bsb1_add(S.Blob.load(std::memory_order_relaxed), 0, Time, LevelValue, CategoryUtf8, CategoryLength, MessageUtf8, MessageLength, DataUtf8, DataLength, 1);
 		if (Result >= 0)
 		{
-			const uint32 Slot = (S.LastWritten() - 1) % S.SlotCount;
+			const uint32 Slot = (S.LastWritten() - 1) % SlotCount;
 			S.Dirty[Slot / 64] |= uint64(1) << (Slot % 64);
 		}
 		Lock.Unlock();
@@ -613,9 +609,7 @@ namespace BugSplatBreadcrumbs
 				GConfig->GetBool(TEXT("/Script/BugSplatRuntime.BugSplatEditorSettings"), TEXT("bEnableBreadcrumbs"), bValue, GEngineIni);
 				if (bValue)
 				{
-					int32 SlotCount = DefaultSlotCount;
-					GConfig->GetInt(TEXT("/Script/BugSplatRuntime.BugSplatEditorSettings"), TEXT("BreadcrumbSlots"), SlotCount, GEngineIni);
-					S.Allocate(SlotCount);
+					S.Allocate();
 				}
 				S.bEnabled = bValue;
 				S.bSettingRead.store(true, std::memory_order_release);

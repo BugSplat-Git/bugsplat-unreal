@@ -83,10 +83,6 @@ public:
 	bool bEnableBreadcrumbs;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
-		Meta = (DisplayName = "Breadcrumb Slots", ToolTip = "How many of the latest breadcrumbs are kept, 2 KiB each. The default of 256 uses 512 KiB.", ClampMin = "1", ClampMax = "2047", UIMin = "1", UIMax = "2047", EditCondition = "bEnableBreadcrumbs"))
-	int32 BreadcrumbSlots;
-
-	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
 		Meta = (DisplayName = "Include On Ensures", ToolTip = "Also add breadcrumbs to non-fatal ensure reports, at most once every 30 seconds. Unreal Engine 5.8 and newer.", EditCondition = "bEnableBreadcrumbs"))
 	bool bBreadcrumbsOnEnsures;
 
