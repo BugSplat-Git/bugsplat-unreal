@@ -95,7 +95,11 @@ public:
 	 */
 	static FString EnableFile(float PreserveExistingSeconds = 0.0f);
 
-	/** Write the whole buffer to the file now, waiting at most 0.5 s for the background writer. Does nothing when the file is mapped or not enabled. */
+	/**
+	 * Write the whole buffer to the file now, waiting at most 0.5 s for the background writer. The writer then
+	 * leaves the file alone until it has been moved away or 10 seconds have passed, so a crash reporter can
+	 * collect it. Does nothing when the file is mapped or not enabled.
+	 */
 	static void FlushFile();
 };
 

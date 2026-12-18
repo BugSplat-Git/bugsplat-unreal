@@ -158,7 +158,11 @@ namespace BugSplatBreadcrumbs
 				}
 			}
 
-			// A fatal error ends the process, so the writer is kept away from the file while the engine collects it.
+			// The engine collects the file next. A handle the writer opened then could make the engine's move fail,
+			// so the writer leaves the file alone until it is gone or CollectSeconds have passed.
+			HoldUntil = FPlatformTime::Seconds() + CollectSeconds;
+
+			// A fatal error ends the process, so the writer is kept away from the file for good.
 			if (!GIsCriticalError)
 			{
 				IoLock.Unlock();
@@ -293,9 +297,30 @@ namespace BugSplatBreadcrumbs
 			}
 		}
 
+		// True while the file WriteNow wrote is still there and CollectSeconds haven't passed. Call with IoLock held.
+		bool IsWaitingForCollection()
+		{
+			if (HoldUntil == 0.0)
+			{
+				return false;
+			}
+			if (FPlatformTime::Seconds() < HoldUntil && FPlatformFileManager::Get().GetPlatformFile().FileSize(*Path) == State().Size)
+			{
+				return true;
+			}
+			HoldUntil = 0.0;
+			return false;
+		}
+
 		bool WriteWhole()
 		{
 			FScopeLock Lock(&IoLock);
+			// WriteNow can have written the file for a report while this waited for the lock.
+			if (IsWaitingForCollection())
+			{
+				return false;
+			}
+
 			uint64 Taken[LaneCount][DirtyWords];
 			TakeDirty(Taken);
 
@@ -322,6 +347,14 @@ namespace BugSplatBreadcrumbs
 			}
 
 			FScopeLock Lock(&IoLock);
+
+			// WriteNow brought the file up to date for a report, and the engine hasn't taken the file yet.
+			if (IsWaitingForCollection())
+			{
+				bRetry = true;
+				return;
+			}
+
 			uint64 Dirty[LaneCount][DirtyWords];
 			if (!TakeDirty(Dirty))
 			{
@@ -381,6 +414,9 @@ namespace BugSplatBreadcrumbs
 		FEvent* WakeEvent;
 		FRunnableThread* Thread = nullptr;
 		FCriticalSection IoLock;
+		// Guarded by IoLock.
+		static constexpr double CollectSeconds = 10.0;
+		double HoldUntil = 0.0;
 		bool bRetry = false;
 		std::atomic<bool> bPending{ false };
 		std::atomic<bool> bStopping{ false };

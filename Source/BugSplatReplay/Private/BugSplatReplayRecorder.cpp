@@ -277,6 +277,10 @@ bool FBugSplatReplayRecorder::Start()
 
 	bStopping = false;
 	SystemErrorHandle = FCoreDelegates::OnHandleSystemError.AddRaw(this, &FBugSplatReplayRecorder::OnSystemError);
+#if PLATFORM_WINDOWS
+	// Windows crash reporting is the one that moves the replay file into ensure reports.
+	SystemEnsureHandle = FCoreDelegates::OnHandleSystemEnsure.AddRaw(this, &FBugSplatReplayRecorder::OnSystemEnsure);
+#endif
 	BackBufferHandle = FSlateApplication::Get().GetRenderer()->OnBackBufferReadyToPresent().AddRaw(this, &FBugSplatReplayRecorder::OnBackBufferReadyToPresent);
 	TickerHandle = FTSTicker::GetCoreTicker().AddTicker(
 		FTickerDelegate::CreateRaw(this, &FBugSplatReplayRecorder::Tick),
@@ -301,6 +305,8 @@ void FBugSplatReplayRecorder::Stop()
 	TickerHandle.Reset();
 	FCoreDelegates::OnHandleSystemError.Remove(SystemErrorHandle);
 	SystemErrorHandle.Reset();
+	FCoreDelegates::OnHandleSystemEnsure.Remove(SystemEnsureHandle);
+	SystemEnsureHandle.Reset();
 
 	if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
 	{
@@ -364,30 +370,65 @@ void FBugSplatReplayRecorder::OnSystemError()
 	RestoreMovedFile();
 }
 
+// The engine is about to move the file into an ensure report, so the file is brought up to date first. A frame
+// written while the engine moves the file would hold it open and make the move fail, so frames then stay out of
+// the file until it is gone or FileHoldSeconds have passed.
+void FBugSplatReplayRecorder::OnSystemEnsure()
+{
+	// Taking the lock also lets a write that is in progress finish and close the file.
+	if (!TryLockWrites())
+	{
+		return;
+	}
+
+	if (!FilePath.IsEmpty())
+	{
+		RewriteStaleFile();
+		FileHoldUntil = FPlatformTime::Seconds() + FileHoldSeconds;
+	}
+	WriteLock.Unlock();
+}
+
 // An ensure report takes the file with it, and no new frame recreates it while replay is paused or can't capture.
+// Frames kept out of the file while the engine collected it for an ensure report are written here as well.
 void FBugSplatReplayRecorder::RestoreMovedFile()
 {
-	// Bounded, because the thread that holds the lock may be the one that crashed.
+	if (!TryLockWrites())
+	{
+		return;
+	}
+
+	if (!FilePath.IsEmpty())
+	{
+		RewriteStaleFile();
+	}
+	WriteLock.Unlock();
+}
+
+// Writes the whole buffer when the file is missing or lacks a frame. Call with WriteLock held.
+void FBugSplatReplayRecorder::RewriteStaleFile()
+{
+	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
+	if (bFileBehind || PlatformFile.FileSize(*FilePath) != BufferSize)
+	{
+		TUniquePtr<IFileHandle> File(PlatformFile.OpenWrite(*FilePath, false, false));
+		bFileBehind = !File || !File->Write(Buffer, BufferSize);
+	}
+}
+
+// Waits at most half a second, because the thread that holds the lock may be the one that crashed.
+bool FBugSplatReplayRecorder::TryLockWrites()
+{
 	const double WaitUntil = FPlatformTime::Seconds() + 0.5;
 	while (!WriteLock.TryLock())
 	{
 		if (FPlatformTime::Seconds() > WaitUntil)
 		{
-			return;
+			return false;
 		}
 		FPlatformProcess::Sleep(0.001f);
 	}
-
-	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
-	if (!FilePath.IsEmpty() && PlatformFile.FileSize(*FilePath) != BufferSize)
-	{
-		TUniquePtr<IFileHandle> File(PlatformFile.OpenWrite(*FilePath, false, false));
-		if (File)
-		{
-			File->Write(Buffer, BufferSize);
-		}
-	}
-	WriteLock.Unlock();
+	return true;
 }
 
 bool FBugSplatReplayRecorder::IsCrashing() const
@@ -643,16 +684,25 @@ void FBugSplatReplayRecorder::WriteFileSlot(uint32 Slot)
 	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
 
 	// A crash handler that moves the file into a non-fatal report leaves nothing to update in place.
-	if (PlatformFile.FileSize(*FilePath) != BufferSize)
+	const bool bMoved = PlatformFile.FileSize(*FilePath) != BufferSize;
+
+	// The engine hasn't taken the file for its ensure report yet, so this frame waits. See OnSystemEnsure.
+	if (!bMoved && FPlatformTime::Seconds() < FileHoldUntil)
 	{
-		TUniquePtr<IFileHandle> File(PlatformFile.OpenWrite(*FilePath, false, false));
-		if (File)
-		{
-			File->Write(Buffer, BufferSize);
-		}
+		bFileBehind = true;
 		return;
 	}
 
+	// The engine has taken the file, or has had time to, so the wait is over either way.
+	FileHoldUntil = 0.0;
+	if (bMoved || bFileBehind)
+	{
+		RewriteStaleFile();
+		return;
+	}
+
+	// A frame that doesn't reach the file is written with the next one.
+	bFileBehind = true;
 	TUniquePtr<IFileHandle> File(PlatformFile.OpenWrite(*FilePath, true, false));
 	if (!File)
 	{
@@ -662,14 +712,12 @@ void FBugSplatReplayRecorder::WriteFileSlot(uint32 Slot)
 	// The file can be moved away after the size check, and opening it then creates a new, empty one.
 	if (File->Size() != BufferSize)
 	{
-		File->Write(Buffer, BufferSize);
+		bFileBehind = !File->Write(Buffer, BufferSize);
 		return;
 	}
 
 	const int64 PayloadOffset = int64(DataOffset) + int64(Slot) * Config.SlotCapacity;
 	const int64 EntryOffset = HeaderSize + EntrySize * Slot;
-	if (File->Seek(PayloadOffset) && File->Write(Buffer + PayloadOffset, Config.SlotCapacity) && File->Seek(EntryOffset))
-	{
-		File->Write(Buffer + EntryOffset, EntrySize);
-	}
+	bFileBehind = !(File->Seek(PayloadOffset) && File->Write(Buffer + PayloadOffset, Config.SlotCapacity)
+		&& File->Seek(EntryOffset) && File->Write(Buffer + EntryOffset, EntrySize));
 }

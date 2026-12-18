@@ -50,8 +50,11 @@ public:
 	bool EnableFile(const FString& Path, float PreserveExistingSeconds);
 
 private:
+	friend class FBugSplatReplayFileHoldTest;
+
 	bool Tick(float DeltaTime);
 	void OnSystemError();
+	void OnSystemEnsure();
 	bool IsCrashing() const;
 
 #if BUGSPLAT_UE_AT_LEAST(5, 8)
@@ -66,6 +69,8 @@ private:
 	void StoreFrame(const TArray64<uint8>& Jpeg, FIntPoint FrameSize, int64 Timestamp);
 	void WriteFileSlot(uint32 Slot);
 	void RestoreMovedFile();
+	void RewriteStaleFile();
+	bool TryLockWrites();
 	bool WriteWholeFile(const FString& Path, uint32 Generation);
 
 	const FBugSplatReplayConfig Config;
@@ -77,6 +82,7 @@ private:
 	FTSTicker::FDelegateHandle TickerHandle;
 	FDelegateHandle BackBufferHandle;
 	FDelegateHandle SystemErrorHandle;
+	FDelegateHandle SystemEnsureHandle;
 	FTSTicker::FDelegateHandle PreserveTickerHandle;
 
 	std::atomic<bool> bRecording{ false };
@@ -102,4 +108,9 @@ private:
 	FCriticalSection WriteLock;
 	uint32 NextFrame = 1;
 	FString FilePath;
+	// While the engine collects the file for an ensure report, frames aren't written to it. bFileBehind is set while
+	// the file lacks a frame that the buffer has. Both are guarded by WriteLock.
+	static constexpr double FileHoldSeconds = 10.0;
+	double FileHoldUntil = 0.0;
+	bool bFileBehind = false;
 };
