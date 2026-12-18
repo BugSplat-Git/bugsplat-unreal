@@ -418,8 +418,8 @@ static void MoveIntoCrashReport(FCrashContextExtendedWriter& Writer, const FStri
 
 // The same condition as the file-backed branch in AddAttachmentsToCrashContext
 #if !(WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))) && PLATFORM_WINDOWS && ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 6
-// Root/Process/<process id>. Folders left by processes that have exited are removed first.
-static FString ProcessFolder(const FString& Root)
+// Removes the Root/Process/<process id> folders of processes that have exited.
+static void RemoveExitedProcessFolders(const FString& Root)
 {
 	IFileManager& FileManager = IFileManager::Get();
 	const FString ProcessRoot = FPaths::Combine(Root, TEXT("Process"));
@@ -432,7 +432,12 @@ static FString ProcessFolder(const FString& Root)
 			FileManager.DeleteDirectory(*FPaths::Combine(ProcessRoot, Folder), false, true);
 		}
 	}
-	return FPaths::Combine(ProcessRoot, FString::FromInt(FPlatformProcess::GetCurrentProcessId()));
+}
+
+static FString ProcessFolder(const FString& Root)
+{
+	RemoveExitedProcessFolders(Root);
+	return FPaths::Combine(Root, TEXT("Process"), FString::FromInt(FPlatformProcess::GetCurrentProcessId()));
 }
 #endif
 
@@ -441,6 +446,20 @@ void FBugSplatRuntimeModule::AddAttachmentsToCrashContext()
 	FBugSplatReplayModule& ReplayModule = FBugSplatReplayModule::Get();
 	const bool bReplay = ReplayModule.IsEnabled();
 	const bool bBreadcrumbs = FBugSplatBreadcrumbs::IsEnabled();
+
+#if !(WITH_ADDITIONAL_CRASH_CONTEXTS && (ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8))) && PLATFORM_WINDOWS && ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 6
+	// A feature that is off may have been on in an earlier run, and nothing else removes what that run left.
+	if (!bReplay)
+	{
+		// The replay module has no directory while it is off.
+		RemoveExitedProcessFolders(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("BugSplat"), TEXT("Replay")));
+	}
+	if (!bBreadcrumbs)
+	{
+		RemoveExitedProcessFolders(FBugSplatBreadcrumbs::GetDirectory());
+	}
+#endif
+
 	if (!bReplay && !bBreadcrumbs)
 	{
 		return;
