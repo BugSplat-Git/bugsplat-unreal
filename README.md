@@ -378,7 +378,7 @@ UBugSplatReplay::Pause();
 UBugSplatReplay::Resume();
 ```
 
-Replay is attached on Windows (Unreal Engine 5.6 and newer), macOS and Linux (5.8 and newer) and Android. It isn't attached on iOS. For the settings, ensure reports and custom crash handling, see the full [Replay and Breadcrumbs](https://docs.bugsplat.com/sdks/game-development/unreal-engine/replay-and-breadcrumbs) documentation.
+Replay is attached on Windows (Unreal Engine 5.6 and newer), macOS and Linux (5.8 and newer), Android and iOS. On iOS the report is sent at the next launch, with the replay from the run that crashed. For the settings, ensure reports and custom crash handling, see the full [Replay and Breadcrumbs](https://docs.bugsplat.com/sdks/game-development/unreal-engine/replay-and-breadcrumbs) documentation.
 
 ### Breadcrumbs (experimental)
 

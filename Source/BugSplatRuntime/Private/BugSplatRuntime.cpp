@@ -28,6 +28,8 @@
 #if PLATFORM_IOS
 #import <Foundation/Foundation.h>
 #import <BugSplat/BugSplat.h>
+#include "BugSplatSessionFiles.h"
+#include "HAL/PlatformOutputDevices.h"
 #endif
 
 #if PLATFORM_ANDROID
@@ -230,7 +232,20 @@ TMap<FString, FString> FBugSplatRuntimeModule::GetCrashAttributes() const
 #if PLATFORM_IOS
 @interface BugSplatUnrealDelegate : NSObject <BugSplatDelegate>
 @property(nonatomic, strong) NSString* logFilePath;
+@property(nonatomic, strong) NSString* sessionsRoot;
+@property(nonatomic, assign) BOOL attachBreadcrumbs;
+@property(nonatomic, assign) BOOL attachReplay;
 @end
+
+static void BugSplatAddAttachment(NSMutableArray<BugSplatAttachment*>* Attachments, const TArray<uint8>& Bytes, NSString* Filename, NSString* ContentType)
+{
+	NSData* Data = [NSData dataWithBytes:Bytes.GetData() length:Bytes.Num()];
+	BugSplatAttachment* Attachment = [[BugSplatAttachment alloc] initWithFilename:Filename attachmentData:Data contentType:ContentType];
+	[Attachments addObject:Attachment];
+#if !__has_feature(objc_arc)
+	[Attachment release];
+#endif
+}
 
 @implementation BugSplatUnrealDelegate
 
@@ -259,21 +274,29 @@ TMap<FString, FString> FBugSplatRuntimeModule::GetCrashAttributes() const
 	NSLog(@"BugSplat: Will show submit crash report alert");
 }
 
-// Add attachment method for iOS
-- (BugSplatAttachment*)attachmentForBugSplat : (BugSplat*)bugSplat API_AVAILABLE(ios(13.0)) {
-	if (self.logFilePath) {
-		NSData* logData = [NSData dataWithContentsOfFile : self.logFilePath];
-		if (logData) {
-			NSLog(@"BugSplat: Attaching log file: %@", self.logFilePath);
-			return [[BugSplatAttachment alloc]initWithFilename:@"UnrealEngine.log"
-				attachmentData:logData
-				contentType : @"text/plain"];
-		}
-		else {
-			NSLog(@"BugSplat: Failed to read log file: %@", self.logFilePath);
-		}
+// The framework asks once per report, while -start handles what earlier runs left, and keeps its own copy of
+// the answer. sessionID is the id of the run the report is about, or nil for a report an older framework recorded.
+// Each file comes from that run or is left out.
+- (NSArray<BugSplatAttachment*>*)attachmentsForBugSplat : (BugSplat*)bugSplat sessionID : (NSUUID*)sessionID {
+	NSMutableArray<BugSplatAttachment*>* attachments = [NSMutableArray array];
+	if (!sessionID) {
+		return attachments;
 	}
-	return nil;
+
+	const FString SessionId([sessionID UUIDString]);
+	const FString SessionsRoot(self.sessionsRoot);
+	TArray<uint8> Bytes;
+	if (BugSplatSessionFiles::LoadLog(FString(self.logFilePath), SessionId, Bytes)) {
+		BugSplatAddAttachment(attachments, Bytes, @"UnrealEngine.log", @"text/plain");
+	}
+	if (self.attachBreadcrumbs && BugSplatSessionFiles::Load(SessionsRoot, SessionId, FBugSplatBreadcrumbs::GetFileName(), Bytes)) {
+		BugSplatAddAttachment(attachments, Bytes, FString(FBugSplatBreadcrumbs::GetFileName()).GetNSString(), @"application/octet-stream");
+	}
+	if (self.attachReplay && BugSplatSessionFiles::Load(SessionsRoot, SessionId, FBugSplatReplayModule::GetReplayFileName(), Bytes)) {
+		BugSplatAddAttachment(attachments, Bytes, FString(FBugSplatReplayModule::GetReplayFileName()).GetNSString(), @"application/octet-stream");
+	}
+	NSLog(@"BugSplat: Attaching %lu file(s) from the run the report is about", (unsigned long)attachments.count);
+	return attachments;
 }
 
 @end
@@ -299,8 +322,15 @@ void FBugSplatRuntimeModule::StartupModule()
 
 #if PLATFORM_IOS
 	if (BugSplatEditorSettings->bEnableCrashReportingIos)
+	{
 		SetupCrashReportingIos();
-#endif	
+	}
+	else
+	{
+		// Nothing reads what earlier runs recorded while crash reporting is off.
+		BugSplatSessionFiles::RemoveOthers(BugSplatSessionFiles::GetRoot(), FString());
+	}
+#endif
 
 #if PLATFORM_ANDROID
 	if (!BugSplatEditorSettings->bEnableCrashReportingAndroid)
@@ -513,15 +543,34 @@ void FBugSplatRuntimeModule::SetupCrashReportingIos()
 	FString AppName = BugSplatEditorSettings->BugSplatApp;
 	FString AppVersion = FString::Printf(TEXT("%s-ios"), *BugSplatEditorSettings->BugSplatVersion);
 
+	// A report is sent at the next launch, so this run records into a folder named by the id its report will carry.
+	const FString SessionId([[BugSplat shared].sessionID UUIDString]);
+	const FString SessionsRoot = BugSplatSessionFiles::GetRoot();
+	const FString SessionFolder = BugSplatSessionFiles::GetFolder(SessionsRoot, SessionId);
+	FBugSplatReplayModule& ReplayModule = FBugSplatReplayModule::Get();
+	const bool bReplay = ReplayModule.IsEnabled();
+	const bool bBreadcrumbs = FBugSplatBreadcrumbs::IsEnabled();
+	if (bBreadcrumbs && FBugSplatBreadcrumbs::SetDirectory(SessionFolder))
+	{
+		FBugSplatBreadcrumbs::EnableFile();
+	}
+	if (bReplay && ReplayModule.SetDirectory(SessionFolder))
+	{
+		ReplayModule.EnableReplayFile();
+	}
+
+	// The next launch attaches this run's log only if it finds this line in it.
+	const FString LogFilePath = FPlatformOutputDevices::GetAbsoluteLogFilename();
+	UE_LOG(LogBugsplat, Log, TEXT("%s"), *BugSplatSessionFiles::GetLogMarker(SessionId));
+
 	dispatch_async(dispatch_get_main_queue(), ^
 		{
-			// Get the log file path
-			FString LogFilePath = FPaths::ConvertRelativePathToFull(FPaths::ProjectLogDir() / FApp::GetProjectName() + TEXT(".log"));
-			NSString * nsLogFilePath = [NSString stringWithUTF8String : TCHAR_TO_UTF8(*LogFilePath)];
-
-			// Create and set the delegate
+			// Create and set the delegate. The framework holds it weakly, so it is never released.
 			BugSplatUnrealDelegate * delegate = [[BugSplatUnrealDelegate alloc]init];
-			delegate.logFilePath = nsLogFilePath;
+			delegate.logFilePath = LogFilePath.GetNSString();
+			delegate.sessionsRoot = SessionsRoot.GetNSString();
+			delegate.attachBreadcrumbs = bBreadcrumbs;
+			delegate.attachReplay = bReplay;
 			[[BugSplat shared]setDelegate:delegate];
 
 			// Configure BugSplat options if needed
@@ -551,6 +600,10 @@ void FBugSplatRuntimeModule::SetupCrashReportingIos()
 
 			// Start BugSplat after configuration
 			[[BugSplat shared]start];
+
+			// start has asked the delegate about every report earlier runs left, and keeps its own copies,
+			// so only this run's folder is still needed.
+			BugSplatSessionFiles::RemoveOthers(SessionsRoot, SessionId);
 		});
 #endif
 }
