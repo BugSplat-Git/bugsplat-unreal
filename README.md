@@ -365,7 +365,7 @@ BugSplat can provide instructions for implementing Unreal crash reporting on Xbo
 
 Replay attaches the last few seconds of screenshots to each crash report as `replay.bsr`, so you can see what was on screen before the crash. It is off by default, and experimental: its settings, API and file format may change.
 
-> **Privacy:** Replay takes screenshots of everything your game shows on screen, including names, chat, payment details and anything a player types. Pause replay while those screens are open.
+> **Privacy:** Replay takes screenshots of everything your game shows on screen, including names, chat, payment details and anything a player types. Pause replay while a screen that shows any of these is open.
 
 To turn it on, select `Enable Replay` in the `Replay (Experimental)` section of the BugSplat project settings. Nothing is uploaded unless a crash report is sent.
 
