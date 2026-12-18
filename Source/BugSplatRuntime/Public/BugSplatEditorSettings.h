@@ -59,7 +59,7 @@ public:
 	bool bReplayOnEnsures;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Replay (Experimental)",
-		Meta = (DisplayName = "Frame Interval (ms)", ToolTip = "Milliseconds between replay frames", ClampMin = "100", UIMin = "100", EditCondition = "bEnableReplay"))
+		Meta = (DisplayName = "Frame Interval (ms)", ToolTip = "Milliseconds between replay frames", ClampMin = "100", ClampMax = "60000", UIMin = "100", UIMax = "60000", EditCondition = "bEnableReplay"))
 	int32 ReplayIntervalMs;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Replay (Experimental)",
@@ -103,7 +103,7 @@ public:
 	bool bBreadcrumbsPerformance;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
-		Meta = (DisplayName = "Long Frame Threshold (ms)", ToolTip = "Frames longer than this add a Long Frames event", ClampMin = "50", UIMin = "50", EditCondition = "bEnableBreadcrumbs && bBreadcrumbsPerformance"))
+		Meta = (DisplayName = "Long Frame Threshold (ms)", ToolTip = "Frames longer than this add a Long Frames event", ClampMin = "50", ClampMax = "60000", UIMin = "50", UIMax = "60000", EditCondition = "bEnableBreadcrumbs && bBreadcrumbsPerformance"))
 	int32 BreadcrumbsLongFrameMs;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
