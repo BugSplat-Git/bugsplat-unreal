@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "BugSplatReplayPauseGate.h"
 #include "Containers/Ticker.h"
 #include "RHI.h"
 #include "RHIResources.h"
@@ -40,7 +41,7 @@ public:
 
 	bool IsRecording() const { return bRecording; }
 	void SetPaused(bool bInPaused);
-	bool IsPaused() const { return bPaused; }
+	bool IsPaused() const { return PauseGate.IsPaused(); }
 	void StopForCrash() { bCrashing = true; }
 
 	const void* GetBuffer() const { return Buffer; }
@@ -79,9 +80,7 @@ private:
 	FTSTicker::FDelegateHandle PreserveTickerHandle;
 
 	std::atomic<bool> bRecording{ false };
-	std::atomic<bool> bPaused{ false };
-	std::atomic<bool> bCapturePaused{ false };
-	std::atomic<uint32> PauseGeneration{ 0 };
+	FBugSplatReplayPauseGate PauseGate;
 	std::atomic<bool> bStopping{ false };
 	std::atomic<bool> bCrashing{ false };
 	std::atomic<bool> bCaptureRequested{ false };

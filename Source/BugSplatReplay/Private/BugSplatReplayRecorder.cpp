@@ -335,30 +335,26 @@ void FBugSplatReplayRecorder::Stop()
 
 void FBugSplatReplayRecorder::SetPaused(bool bInPaused)
 {
-	bPaused = bInPaused;
-	// Each pause or resume starts a new generation, so only the latest resume can turn capture back on.
-	const uint32 Generation = ++PauseGeneration;
 	if (bInPaused)
 	{
-		bCapturePaused = true;
+		PauseGate.Pause();
 		bCaptureRequested = false;
 		return;
 	}
 
+	const uint32 Ticket = PauseGate.BeginResume();
 	if (!bRecording)
 	{
-		bCapturePaused = false;
+		PauseGate.FinishResume(Ticket);
 		return;
 	}
 
 	// Frames queued while paused are still ahead of this command in the render queue, so none of them is captured.
+	// A pause or resume called before the command runs makes its ticket stale, and the command then changes nothing.
 	ENQUEUE_RENDER_COMMAND(BugSplatReplayResume)(
-		[this, Generation](FRHICommandListImmediate& RHICmdList)
+		[this, Ticket](FRHICommandListImmediate& RHICmdList)
 		{
-			if (PauseGeneration == Generation)
-			{
-				bCapturePaused = false;
-			}
+			PauseGate.FinishResume(Ticket);
 		});
 }
 
@@ -401,7 +397,7 @@ bool FBugSplatReplayRecorder::IsCrashing() const
 
 bool FBugSplatReplayRecorder::Tick(float DeltaTime)
 {
-	if (bPaused || IsCrashing())
+	if (PauseGate.IsPaused() || IsCrashing())
 	{
 		return true;
 	}
@@ -491,7 +487,7 @@ void FBugSplatReplayRecorder::Capture_RenderThread(SWindow& Window, FRHITexture*
 		return;
 	}
 
-	if (bWorkerBusy || bCapturePaused || IsCrashing() || !BackBuffer || !bCaptureRequested.exchange(false))
+	if (bWorkerBusy || PauseGate.IsBlocked() || IsCrashing() || !BackBuffer || !bCaptureRequested.exchange(false))
 	{
 		return;
 	}
