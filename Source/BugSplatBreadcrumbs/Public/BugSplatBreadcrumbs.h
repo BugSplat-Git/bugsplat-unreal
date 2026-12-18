@@ -87,6 +87,9 @@ public:
 	 * a crash handler to bring it fully up to date. Returns its absolute path, or an empty string when
 	 * disabled or the file can't be written.
 	 *
+	 * The memory the buffer used before it moved into the mapping stays allocated, because a crash handler may
+	 * still hold its address. With a mapped file, breadcrumbs therefore use about twice GetBufferSize().
+	 *
 	 * With PreserveExistingSeconds > 0, a file left by the previous run is not touched for that long, for
 	 * crash reporters that upload the previous run's attachments after the next launch.
 	 */
