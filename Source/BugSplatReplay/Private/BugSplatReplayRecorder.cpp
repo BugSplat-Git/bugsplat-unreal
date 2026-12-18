@@ -95,20 +95,28 @@ namespace BugSplatReplay
 
 namespace BugSplatReplay
 {
-	static uint32 Crc32Table[256];
-
-	static void InitCrc32()
+	// Built at compile time, so recorders and their worker threads only ever read it.
+	struct FCrc32Table
 	{
-		for (uint32 Index = 0; Index < 256; ++Index)
+		uint32 Values[256];
+
+		constexpr FCrc32Table()
+			: Values()
 		{
-			uint32 Value = Index;
-			for (int32 Bit = 0; Bit < 8; ++Bit)
+			for (uint32 Index = 0; Index < 256; ++Index)
 			{
-				Value = (Value & 1) ? (0xEDB88320u ^ (Value >> 1)) : (Value >> 1);
+				uint32 Value = Index;
+				for (int32 Bit = 0; Bit < 8; ++Bit)
+				{
+					Value = (Value & 1) ? (0xEDB88320u ^ (Value >> 1)) : (Value >> 1);
+				}
+				Values[Index] = Value;
 			}
-			Crc32Table[Index] = Value;
 		}
-	}
+	};
+
+	static constexpr FCrc32Table Crc32Table;
+	static_assert(Crc32Table.Values[1] == 0x77073096u && Crc32Table.Values[255] == 0x2D02EF8Du, "The CRC-32 table has the wrong values");
 
 	// Continues Crc, a previous result (0 to start), over more bytes.
 	static uint32 Crc32Update(uint32 Crc, const uint8* Data, int64 Length)
@@ -116,7 +124,7 @@ namespace BugSplatReplay
 		Crc ^= 0xFFFFFFFFu;
 		for (int64 Index = 0; Index < Length; ++Index)
 		{
-			Crc = Crc32Table[(Crc ^ Data[Index]) & 0xFF] ^ (Crc >> 8);
+			Crc = Crc32Table.Values[(Crc ^ Data[Index]) & 0xFF] ^ (Crc >> 8);
 		}
 		return Crc ^ 0xFFFFFFFFu;
 	}
@@ -160,8 +168,6 @@ FBugSplatReplayRecorder::FBugSplatReplayRecorder(const FBugSplatReplayConfig& In
 	, BufferSize(GetBufferSize(InConfig))
 {
 	using namespace BugSplatReplay;
-
-	InitCrc32();
 
 	// Crash handlers read this memory raw at any time, so it is never moved or freed.
 	Buffer = static_cast<uint8*>(FMemory::Malloc(BufferSize, 4096));
