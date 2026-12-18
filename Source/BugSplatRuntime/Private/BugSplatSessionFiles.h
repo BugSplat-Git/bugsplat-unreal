@@ -14,7 +14,7 @@
  */
 namespace BugSplatSessionFiles
 {
-	/** Saved/BugSplat/Sessions */
+	/** Saved/BugSplat/Sessions, or on Android the same folder in the app's private no-backup storage. */
 	FString GetRoot();
 
 	/** The folder of one session under Root, or an empty string when SessionId isn't a UUID. */

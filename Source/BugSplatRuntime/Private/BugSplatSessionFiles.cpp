@@ -10,6 +10,12 @@
 #include "Misc/OutputDeviceFile.h"
 #include "Misc/Paths.h"
 
+#if PLATFORM_ANDROID
+#include "Android/AndroidApplication.h"
+#include "Android/AndroidJava.h"
+#include "Android/AndroidJNI.h"
+#endif
+
 namespace BugSplatSessionFiles
 {
 	static bool IsSessionId(const FString& SessionId)
@@ -18,8 +24,30 @@ namespace BugSplatSessionFiles
 		return FGuid::ParseExact(SessionId, EGuidFormats::DigitsWithHyphens, Guid);
 	}
 
+#if PLATFORM_ANDROID
+	static FString GetNoBackupFolder()
+	{
+		JNIEnv* Env = FAndroidApplication::GetJavaEnv();
+		const auto Context = NewScopedJavaObject(Env, Env->GetObjectClass(FJavaWrapper::GameActivityThis));
+		const jmethodID GetNoBackupFilesDir = FJavaWrapper::FindMethod(Env, *Context, "getNoBackupFilesDir", "()Ljava/io/File;", false);
+		const auto Folder = NewScopedJavaObject(Env, Env->CallObjectMethod(FJavaWrapper::GameActivityThis, GetNoBackupFilesDir));
+		const auto FileClass = NewScopedJavaObject(Env, Env->FindClass("java/io/File"));
+		const jmethodID GetAbsolutePath = FJavaWrapper::FindMethod(Env, *FileClass, "getAbsolutePath", "()Ljava/lang/String;", false);
+		return FJavaHelper::FStringFromLocalRef(Env, (jstring)Env->CallObjectMethod(*Folder, GetAbsolutePath));
+	}
+#endif
+
 	FString GetRoot()
 	{
+#if PLATFORM_ANDROID
+		// By default Unreal puts Saved in shared storage, where a game built for a current Android SDK can't write. This
+		// folder is always writable, and Android leaves it out of the player's backup.
+		const FString Root = FPaths::Combine(GetNoBackupFolder(), TEXT("BugSplatUnreal"), TEXT("Sessions"));
+		if (IFileManager::Get().MakeDirectory(*Root, true))
+		{
+			return Root;
+		}
+#endif
 		return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("BugSplat"), TEXT("Sessions"));
 	}
 
