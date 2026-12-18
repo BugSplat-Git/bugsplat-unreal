@@ -134,7 +134,7 @@ namespace BugSplatBreadcrumbs
 				return;
 			}
 
-			AddLogLine(Category, Level, Message);
+			AddLogMessage(Category, Level, Message);
 		}
 
 		virtual bool CanBeUsedOnAnyThread() const override

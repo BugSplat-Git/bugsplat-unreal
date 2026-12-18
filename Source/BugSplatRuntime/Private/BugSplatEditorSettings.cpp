@@ -22,6 +22,7 @@ UBugSplatEditorSettings::UBugSplatEditorSettings(const FObjectInitializer& Objec
 	ReplayMaxSize = 640;
 	ReplayJpegQuality = 60;
 	bEnableBreadcrumbs = false;
+	BreadcrumbSlots = 256;
 	// These apply only once breadcrumbs are on.
 	bBreadcrumbsOnEnsures = true;
 	bBreadcrumbsNavigation = true;

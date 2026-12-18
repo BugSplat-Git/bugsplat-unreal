@@ -7,6 +7,9 @@
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/OutputDeviceRedirector.h"
 #include "Misc/Paths.h"
+#include "Misc/FileHelper.h"
+#include "HAL/PlatformFileManager.h"
+#include "HAL/PlatformProcess.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -65,25 +68,68 @@ bool FBugSplatBreadcrumbsOffByDefaultTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBugSplatBreadcrumbsLogLinesTest, "BugSplat.Breadcrumbs.LogLines",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBugSplatBreadcrumbsLogMessagesTest, "BugSplat.Breadcrumbs.LogMessages",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
 
-bool FBugSplatBreadcrumbsLogLinesTest::RunTest(const FString& Parameters)
+bool FBugSplatBreadcrumbsLogMessagesTest::RunTest(const FString& Parameters)
 {
 	const UBugSplatEditorSettings* Settings = GetDefault<UBugSplatEditorSettings>();
 	const bool bBreadcrumbs = BugSplatBreadcrumbsTest::IsTurnedOn();
-	const bool bLogLines = bBreadcrumbs && Settings->bBreadcrumbsLog && Settings->BreadcrumbsLogLevel <= EBugSplatBreadcrumbLevel::Error;
+	const bool bLogMessages = bBreadcrumbs && Settings->bBreadcrumbsLog && Settings->BreadcrumbsLogLevel <= EBugSplatBreadcrumbLevel::Error;
 
 	FBugSplatBreadcrumbs::Add(TEXT("BugSplatTestBreadcrumb"));
-	TestEqual(TEXT("The event is in the buffer"), BugSplatBreadcrumbsTest::BufferContains("BugSplatTestBreadcrumb"), bBreadcrumbs);
+	TestEqual(TEXT("The breadcrumb is in the buffer"), BugSplatBreadcrumbsTest::BufferContains("BugSplatTestBreadcrumb"), bBreadcrumbs);
 
 	{
 		// Logged directly, because the framework lowers expected UE_LOG errors to Verbose, below the level that is kept.
 		TGuardValue<bool> SuppressLogs(bSuppressLogs, true);
-		GLog->Log(LogTemp.GetCategoryName(), ELogVerbosity::Error, TEXT("BugSplatTestLogLine"));
+		GLog->Log(LogTemp.GetCategoryName(), ELogVerbosity::Error, TEXT("BugSplatTestLogMessage"));
 		GLog->Flush();
 	}
-	TestEqual(TEXT("The log message is in the buffer"), BugSplatBreadcrumbsTest::BufferContains("BugSplatTestLogLine"), bLogLines);
+	TestEqual(TEXT("The log message is a breadcrumb in the buffer"), BugSplatBreadcrumbsTest::BufferContains("logBugSplatTestLogMessage{\"channel\":\"LogTemp\"}"), bLogMessages);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBugSplatBreadcrumbsFailedFlushTest, "BugSplat.Breadcrumbs.FailedFlush",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+// A flush that can't write the file must not keep the background writer away from it.
+bool FBugSplatBreadcrumbsFailedFlushTest::RunTest(const FString& Parameters)
+{
+	const FString Path = FBugSplatBreadcrumbs::EnableFile();
+	if (Path.IsEmpty())
+	{
+		AddInfo(TEXT("Breadcrumbs are off or have no file, so the check was skipped"));
+		return true;
+	}
+
+	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
+	if (!PlatformFile.SetReadOnly(*Path, true))
+	{
+		AddInfo(TEXT("The breadcrumb file can't be made read-only, so the check was skipped"));
+		return true;
+	}
+	FBugSplatBreadcrumbs::FlushFile();
+	PlatformFile.SetReadOnly(*Path, false);
+
+	FBugSplatBreadcrumbs::Add(TEXT("BugSplatTestAfterFailedFlush"));
+	bool bWritten = false;
+	const double WaitUntil = FPlatformTime::Seconds() + 5.0;
+	while (!bWritten && FPlatformTime::Seconds() < WaitUntil)
+	{
+		FPlatformProcess::Sleep(0.05f);
+		TArray<uint8> Bytes;
+		if (FFileHelper::LoadFileToArray(Bytes, *Path))
+		{
+			const ANSICHAR* Text = "BugSplatTestAfterFailedFlush";
+			const int32 Length = FCStringAnsi::Strlen(Text);
+			for (int32 Offset = 0; !bWritten && Offset + Length <= Bytes.Num(); ++Offset)
+			{
+				bWritten = FMemory::Memcmp(Bytes.GetData() + Offset, Text, Length) == 0;
+			}
+		}
+	}
+	TestTrue(TEXT("The writer updated the file after the failed flush"), bWritten);
 	return true;
 }
 

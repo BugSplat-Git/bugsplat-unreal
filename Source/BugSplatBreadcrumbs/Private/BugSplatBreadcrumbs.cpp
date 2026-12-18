@@ -21,12 +21,11 @@ FBugSplatBeforeAddBreadcrumb FBugSplatBreadcrumbs::OnBeforeAdd;
 
 namespace BugSplatBreadcrumbs
 {
-	constexpr uint32 LaneCount = 2;
-	constexpr uint32 BreadcrumbLane = 0;
-	constexpr uint32 LogLane = 1;
 	constexpr uint32 SlotSize = 2048;
-	constexpr uint32 SlotCounts[LaneCount] = { 128, 256 };
-	constexpr uint32 DirtyWords = 256 / 64;
+	constexpr int32 DefaultSlotCount = 256;
+	// One lane of 2,048-byte slots fits the format's 4 MiB with at most this many.
+	constexpr int32 MaxSlotCount = 2047;
+	constexpr uint32 DirtyWords = (MaxSlotCount + 63) / 64;
 	constexpr int32 MaxCategoryBytes = BSB1_MAX_CATEGORY + 4;
 	constexpr int32 MaxTextBytes = SlotSize + 4;
 
@@ -37,9 +36,10 @@ namespace BugSplatBreadcrumbs
 		// Null until breadcrumbs are turned on. Crash handlers read this memory raw at any time, so it is never freed. It moves once, into the file mapping.
 		std::atomic<uint8*> Blob{ nullptr };
 		int64 Size = 0;
-		uint32 SlotsOffset[LaneCount] = {};
-		FCriticalSection Locks[LaneCount];
-		uint64 Dirty[LaneCount][DirtyWords] = {};
+		uint32 SlotCount = DefaultSlotCount;
+		uint32 SlotsOffset = 0;
+		FCriticalSection Lock;
+		uint64 Dirty[DirtyWords] = {};
 		// False until the setting has been read, so nothing is recorded before it is known.
 		std::atomic<bool> bEnabled{ false };
 		std::atomic<bool> bSettingRead{ false };
@@ -50,43 +50,23 @@ namespace BugSplatBreadcrumbs
 		FString FilePath;
 		FString Directory;
 
-		FState()
+		void Allocate(int32 InSlotCount)
 		{
-			Size = int64(bsb1_size(Lanes(), LaneCount));
-		}
-
-		void Allocate()
-		{
+			SlotCount = uint32(FMath::Clamp(InSlotCount, 1, MaxSlotCount));
+			const bsb1_lane_config Lane = { BSB1_KIND_BREADCRUMBS, SlotCount, SlotSize };
+			Size = int64(bsb1_size(&Lane, 1));
 			uint8* Memory = static_cast<uint8*>(FMemory::Malloc(Size, 64));
-			Init(Memory);
-			Blob.store(Memory);
-
-			for (uint32 Lane = 0; Lane < LaneCount; ++Lane)
-			{
-				FMemory::Memcpy(&SlotsOffset[Lane], Memory + BSB1_HEADER_SIZE + BSB1_LANE_ENTRY_SIZE * Lane + 12, sizeof(uint32));
-			}
-		}
-
-		static const bsb1_lane_config* Lanes()
-		{
-			static const bsb1_lane_config Config[LaneCount] = {
-				{ BSB1_KIND_BREADCRUMBS, SlotCounts[BreadcrumbLane], SlotSize },
-				{ BSB1_KIND_LOGS, SlotCounts[LogLane], SlotSize },
-			};
-			return Config;
-		}
-
-		void Init(uint8* Memory) const
-		{
 			uint8 SessionId[16];
 			FBugSplatSessionClock::GetSessionId(SessionId);
-			bsb1_init(Memory, size_t(Size), Lanes(), LaneCount, FBugSplatSessionClock::GetSessionStart(), "unreal", BUGSPLAT_BREADCRUMBS_SDK_VERSION, SessionId);
+			bsb1_init(Memory, size_t(Size), &Lane, 1, FBugSplatSessionClock::GetSessionStart(), "unreal", BUGSPLAT_BREADCRUMBS_SDK_VERSION, SessionId);
+			FMemory::Memcpy(&SlotsOffset, Memory + BSB1_HEADER_SIZE + 12, sizeof(uint32));
+			Blob.store(Memory);
 		}
 
-		uint32 LastWritten(uint32 Lane) const
+		uint32 LastWritten() const
 		{
 			// bsb1_add stores this counter atomically, and HasEntries reads it while other threads add entries.
-			const uint8* Written = Blob.load() + BSB1_HEADER_SIZE + BSB1_LANE_ENTRY_SIZE * Lane + 20;
+			const uint8* Written = Blob.load() + BSB1_HEADER_SIZE + 20;
 			return uint32(FPlatformAtomics::AtomicRead(reinterpret_cast<volatile const int32*>(Written)));
 		}
 	};
@@ -150,17 +130,23 @@ namespace BugSplatBreadcrumbs
 			}
 
 			FState& S = State();
+			bool bWritten = false;
 			{
 				TUniquePtr<IFileHandle> File(FPlatformFileManager::Get().GetPlatformFile().OpenWrite(*Path, true, false));
-				if (File && File->Seek(0))
-				{
-					File->Write(S.Blob.load(), S.Size);
-				}
+				bWritten = File && File->Seek(0) && File->Write(S.Blob.load(), S.Size);
 			}
 
 			// The engine collects the file next. A handle the writer opened then could make the engine's move fail,
-			// so the writer leaves the file alone until it is gone or CollectSeconds have passed.
-			HoldUntil = FPlatformTime::Seconds() + CollectSeconds;
+			// so the writer leaves the file alone until it is gone or CollectSeconds have passed. After a failed
+			// write the writer brings the file up to date instead.
+			if (bWritten)
+			{
+				HoldUntil = FPlatformTime::Seconds() + CollectSeconds;
+			}
+			else if (!GIsCriticalError)
+			{
+				Wake();
+			}
 
 			// A fatal error ends the process, so the writer is kept away from the file for good.
 			if (!GIsCriticalError)
@@ -251,8 +237,7 @@ namespace BugSplatBreadcrumbs
 
 			uint8* Mapped = const_cast<uint8*>(Region->GetMappedPtr());
 			{
-				FScopeLock BreadcrumbLock(&S.Locks[BreadcrumbLane]);
-				FScopeLock LogLock(&S.Locks[LogLane]);
+				FScopeLock Lock(&S.Lock);
 				FMemory::Memcpy(Mapped, S.Blob.load(), S.Size);
 				S.Blob.store(Mapped);
 				S.bMapped = true;
@@ -266,34 +251,28 @@ namespace BugSplatBreadcrumbs
 #endif
 		}
 
-		bool TakeDirty(uint64 (&Out)[LaneCount][DirtyWords])
+		bool TakeDirty(uint64 (&Out)[DirtyWords])
 		{
 			FState& S = State();
 			bPending = false;
 			bool bAny = false;
-			for (uint32 Lane = 0; Lane < LaneCount; ++Lane)
+			FScopeLock Lock(&S.Lock);
+			for (uint32 Word = 0; Word < DirtyWords; ++Word)
 			{
-				FScopeLock Lock(&S.Locks[Lane]);
-				for (uint32 Word = 0; Word < DirtyWords; ++Word)
-				{
-					Out[Lane][Word] = S.Dirty[Lane][Word];
-					S.Dirty[Lane][Word] = 0;
-					bAny |= Out[Lane][Word] != 0;
-				}
+				Out[Word] = S.Dirty[Word];
+				S.Dirty[Word] = 0;
+				bAny |= Out[Word] != 0;
 			}
 			return bAny;
 		}
 
-		void RestoreDirty(const uint64 (&Taken)[LaneCount][DirtyWords])
+		void RestoreDirty(const uint64 (&Taken)[DirtyWords])
 		{
 			FState& S = State();
-			for (uint32 Lane = 0; Lane < LaneCount; ++Lane)
+			FScopeLock Lock(&S.Lock);
+			for (uint32 Word = 0; Word < DirtyWords; ++Word)
 			{
-				FScopeLock Lock(&S.Locks[Lane]);
-				for (uint32 Word = 0; Word < DirtyWords; ++Word)
-				{
-					S.Dirty[Lane][Word] |= Taken[Lane][Word];
-				}
+				S.Dirty[Word] |= Taken[Word];
 			}
 		}
 
@@ -321,7 +300,7 @@ namespace BugSplatBreadcrumbs
 				return false;
 			}
 
-			uint64 Taken[LaneCount][DirtyWords];
+			uint64 Taken[DirtyWords];
 			TakeDirty(Taken);
 
 			FState& S = State();
@@ -355,7 +334,7 @@ namespace BugSplatBreadcrumbs
 				return;
 			}
 
-			uint64 Dirty[LaneCount][DirtyWords];
+			uint64 Dirty[DirtyWords];
 			if (!TakeDirty(Dirty))
 			{
 				bRetry = false;
@@ -384,24 +363,21 @@ namespace BugSplatBreadcrumbs
 
 			// A slot copied while it is being rewritten fails its checksum, and is marked dirty again by that write.
 			const uint8* Blob = S.Blob.load();
-			for (uint32 Lane = 0; Lane < LaneCount; ++Lane)
+			for (uint32 Slot = 0; Slot < S.SlotCount; ++Slot)
 			{
-				for (uint32 Slot = 0; Slot < SlotCounts[Lane]; ++Slot)
+				if (Dirty[Slot / 64] & (uint64(1) << (Slot % 64)))
 				{
-					if (Dirty[Lane][Slot / 64] & (uint64(1) << (Slot % 64)))
+					const int64 Offset = int64(S.SlotsOffset) + int64(Slot) * SlotSize;
+					if (!File->Seek(Offset) || !File->Write(Blob + Offset, SlotSize))
 					{
-						const int64 Offset = int64(S.SlotsOffset[Lane]) + int64(Slot) * SlotSize;
-						if (!File->Seek(Offset) || !File->Write(Blob + Offset, SlotSize))
-						{
-							RestoreDirty(Dirty);
-							return;
-						}
+						RestoreDirty(Dirty);
+						return;
 					}
 				}
 			}
 
 			const int64 LaneTable = BSB1_HEADER_SIZE;
-			if (!File->Seek(LaneTable) || !File->Write(Blob + LaneTable, BSB1_LANE_ENTRY_SIZE * LaneCount))
+			if (!File->Seek(LaneTable) || !File->Write(Blob + LaneTable, BSB1_LANE_ENTRY_SIZE))
 			{
 				RestoreDirty(Dirty);
 				return;
@@ -505,10 +481,10 @@ namespace BugSplatBreadcrumbs
 			Length += Count;
 		}
 
-		void PutString(const FString& Text)
+		void PutString(FStringView Text)
 		{
 			Put("\"", 1);
-			const TCHAR* It = *Text;
+			const TCHAR* It = Text.GetData();
 			const TCHAR* End = It + Text.Len();
 			while (It < End && !bOverflow)
 			{
@@ -561,7 +537,8 @@ namespace BugSplatBreadcrumbs
 		return Writer.bOverflow ? Capacity : Writer.Length;
 	}
 
-	static void Write(uint32 Lane, EBugSplatBreadcrumbLevel Level, FStringView Category, FStringView Message, const TMap<FString, FString>* Data)
+	// Channel, when not empty, is the data instead of Data: a log message's {"channel": ...}, written with no allocation.
+	static void Write(EBugSplatBreadcrumbLevel Level, FStringView Category, FStringView Message, const TMap<FString, FString>* Data, FStringView Channel = {})
 	{
 		FState& S = State();
 		// Acquire, so a thread that sees breadcrumbs on also sees the buffer.
@@ -575,11 +552,23 @@ namespace BugSplatBreadcrumbs
 		char DataUtf8[MaxTextBytes];
 		const int32 CategoryLength = ToUtf8(Category, CategoryUtf8, MaxCategoryBytes);
 		const int32 MessageLength = ToUtf8(Message, MessageUtf8, MaxTextBytes);
-		const int32 DataLength = Data && Data->Num() > 0 ? ToJson(*Data, DataUtf8, MaxTextBytes) : 0;
+		int32 DataLength = 0;
+		if (!Channel.IsEmpty())
+		{
+			FJsonWriter Writer{ DataUtf8, MaxTextBytes };
+			Writer.Put("{\"channel\":", 11);
+			Writer.PutString(Channel);
+			Writer.Put("}", 1);
+			DataLength = Writer.bOverflow ? MaxTextBytes : Writer.Length;
+		}
+		else if (Data && Data->Num() > 0)
+		{
+			DataLength = ToJson(*Data, DataUtf8, MaxTextBytes);
+		}
 		const uint8 LevelValue = uint8(FMath::Min(uint8(Level), uint8(EBugSplatBreadcrumbLevel::Fatal)));
 
-		FCriticalSection& Lock = S.Locks[Lane];
-		// A thread that crashed while holding the lock must not hang the crash's own log lines.
+		FCriticalSection& Lock = S.Lock;
+		// A thread that crashed while holding the lock must not hang the crash's own log messages.
 		if (GIsCriticalError)
 		{
 			if (!Lock.TryLock())
@@ -592,13 +581,13 @@ namespace BugSplatBreadcrumbs
 			Lock.Lock();
 		}
 
-		// Sampled under the lock, so entries and repeat ranges in a lane stay in time order.
+		// Sampled under the lock, so entries and repeat ranges stay in time order.
 		const int64 Time = FBugSplatSessionClock::Now();
-		const int Result = bsb1_add(S.Blob.load(std::memory_order_relaxed), Lane, Time, LevelValue, CategoryUtf8, CategoryLength, MessageUtf8, MessageLength, DataUtf8, DataLength, 1);
+		const int Result = bsb1_add(S.Blob.load(std::memory_order_relaxed), 0, Time, LevelValue, CategoryUtf8, CategoryLength, MessageUtf8, MessageLength, DataUtf8, DataLength, 1);
 		if (Result >= 0)
 		{
-			const uint32 Slot = (S.LastWritten(Lane) - 1) % SlotCounts[Lane];
-			S.Dirty[Lane][Slot / 64] |= uint64(1) << (Slot % 64);
+			const uint32 Slot = (S.LastWritten() - 1) % S.SlotCount;
+			S.Dirty[Slot / 64] |= uint64(1) << (Slot % 64);
 		}
 		Lock.Unlock();
 
@@ -624,7 +613,9 @@ namespace BugSplatBreadcrumbs
 				GConfig->GetBool(TEXT("/Script/BugSplatRuntime.BugSplatEditorSettings"), TEXT("bEnableBreadcrumbs"), bValue, GEngineIni);
 				if (bValue)
 				{
-					S.Allocate();
+					int32 SlotCount = DefaultSlotCount;
+					GConfig->GetInt(TEXT("/Script/BugSplatRuntime.BugSplatEditorSettings"), TEXT("BreadcrumbSlots"), SlotCount, GEngineIni);
+					S.Allocate(SlotCount);
 				}
 				S.bEnabled = bValue;
 				S.bSettingRead.store(true, std::memory_order_release);
@@ -635,16 +626,19 @@ namespace BugSplatBreadcrumbs
 
 	static thread_local bool bInBeforeAdd = false;
 
-	static void Filter(uint32 Lane, FStringView Message, FStringView Category, EBugSplatBreadcrumbLevel Level, const TMap<FString, FString>* Data)
+	static void Filter(FStringView Message, FStringView Category, EBugSplatBreadcrumbLevel Level, const TMap<FString, FString>* Data, FStringView Channel = {})
 	{
 		FBugSplatBreadcrumb Entry;
 		Entry.Message = FString(Message);
 		Entry.Category = FString(Category);
 		Entry.Level = Level;
-		Entry.bIsLogLine = Lane == LogLane;
 		if (Data)
 		{
 			Entry.Data = *Data;
+		}
+		if (!Channel.IsEmpty())
+		{
+			Entry.Data.Add(TEXT("channel"), FString(Channel));
 		}
 
 		bInBeforeAdd = true;
@@ -653,7 +647,7 @@ namespace BugSplatBreadcrumbs
 
 		if (bKeep)
 		{
-			Write(Lane, Entry.Level, Entry.Category, Entry.Message, &Entry.Data);
+			Write(Entry.Level, Entry.Category, Entry.Message, &Entry.Data);
 		}
 	}
 
@@ -669,39 +663,39 @@ namespace BugSplatBreadcrumbs
 			return;
 		}
 
-		// Entries added by the filter itself, its log lines included, would skip it, so they are dropped.
+		// Breadcrumbs added by the filter itself, its log messages included, would skip it, so they are dropped.
 		if (bInBeforeAdd)
 		{
 			return;
 		}
 		if (FBugSplatBreadcrumbs::OnBeforeAdd.IsBound())
 		{
-			Filter(BreadcrumbLane, Message, Category, Level, Data);
+			Filter(Message, Category, Level, Data);
 			return;
 		}
 
-		Write(BreadcrumbLane, Level, Category, Message, Data);
+		Write(Level, Category, Message, Data);
 	}
 
-	void AddLogLine(FName Category, EBugSplatBreadcrumbLevel Level, const TCHAR* Message)
+	void AddLogMessage(FName Channel, EBugSplatBreadcrumbLevel Level, const TCHAR* Message)
 	{
 		if (!State().bEnabled.load(std::memory_order_relaxed))
 		{
 			return;
 		}
 
-		FNameBuilder CategoryText(Category);
+		FNameBuilder ChannelText(Channel);
 		if (bInBeforeAdd)
 		{
 			return;
 		}
 		if (FBugSplatBreadcrumbs::OnBeforeAdd.IsBound())
 		{
-			Filter(LogLane, FStringView(Message), CategoryText.ToView(), Level, nullptr);
+			Filter(FStringView(Message), TEXT("log"), Level, nullptr, ChannelText.ToView());
 			return;
 		}
 
-		Write(LogLane, Level, CategoryText.ToView(), FStringView(Message), nullptr);
+		Write(Level, TEXT("log"), FStringView(Message), nullptr, ChannelText.ToView());
 	}
 
 	void StopFile()
@@ -736,7 +730,7 @@ bool FBugSplatBreadcrumbs::HasEntries()
 		return false;
 	}
 	const BugSplatBreadcrumbs::FState& S = BugSplatBreadcrumbs::State();
-	return S.LastWritten(BugSplatBreadcrumbs::BreadcrumbLane) > 0 || S.LastWritten(BugSplatBreadcrumbs::LogLane) > 0;
+	return S.LastWritten() > 0;
 }
 
 const void* FBugSplatBreadcrumbs::GetBuffer()

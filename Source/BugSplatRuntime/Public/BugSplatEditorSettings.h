@@ -79,47 +79,51 @@ public:
 	int32 ReplayJpegQuality;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
-		Meta = (DisplayName = "Enable Breadcrumbs", ToolTip = "Experimental: settings, API and file format may change. Keep a timeline of the moments before a crash in memory: events the plugin or your code records, and log messages copied from the game's log. It is added to crash reports as one breadcrumbs.bsb attachment and can contain personal data, log messages especially. Nothing is uploaded unless a crash report is sent. Independent of replay."))
+		Meta = (DisplayName = "Enable Breadcrumbs", ToolTip = "Experimental: settings, API and file format may change. Keep one timeline in memory of what happened before a crash: events the plugin records on its own, the game's log warnings and errors (added with category log), and breadcrumbs your code adds. It is added to crash reports as one breadcrumbs.bsb attachment and can contain personal data, log messages especially. Nothing is uploaded unless a crash report is sent. Independent of replay."))
 	bool bEnableBreadcrumbs;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
+		Meta = (DisplayName = "Breadcrumb Slots", ToolTip = "How many of the latest breadcrumbs are kept, 2 KiB each. The default of 256 uses 512 KiB.", ClampMin = "1", ClampMax = "2047", UIMin = "1", UIMax = "2047", EditCondition = "bEnableBreadcrumbs"))
+	int32 BreadcrumbSlots;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
 		Meta = (DisplayName = "Include On Ensures", ToolTip = "Also add breadcrumbs to non-fatal ensure reports, at most once every 30 seconds. Unreal Engine 5.8 and newer.", EditCondition = "bEnableBreadcrumbs"))
 	bool bBreadcrumbsOnEnsures;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
-		Meta = (DisplayName = "Map Changes", ToolTip = "Add an event when a map starts and finishes loading, a streaming level is added or removed, or the game state class changes", EditCondition = "bEnableBreadcrumbs"))
+		Meta = (DisplayName = "Map Changes", ToolTip = "Add a breadcrumb when a map starts and finishes loading, a streaming level is added or removed, or the game state class changes", EditCondition = "bEnableBreadcrumbs"))
 	bool bBreadcrumbsNavigation;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
-		Meta = (DisplayName = "Application Lifecycle", ToolTip = "Add an event when the application is activated, deactivated, or enters the background or foreground", EditCondition = "bEnableBreadcrumbs"))
+		Meta = (DisplayName = "Application Lifecycle", ToolTip = "Add a breadcrumb when the application is activated, deactivated, or enters the background or foreground", EditCondition = "bEnableBreadcrumbs"))
 	bool bBreadcrumbsLifecycle;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
-		Meta = (DisplayName = "Memory Warnings", ToolTip = "Add an event when the operating system warns that memory is low (iOS and Android)", EditCondition = "bEnableBreadcrumbs"))
+		Meta = (DisplayName = "Memory Warnings", ToolTip = "Add a breadcrumb when the operating system warns that memory is low (iOS and Android)", EditCondition = "bEnableBreadcrumbs"))
 	bool bBreadcrumbsMemory;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
-		Meta = (DisplayName = "Long Frames", ToolTip = "Add an event when a frame takes longer than Long Frame Threshold, at most once every 10 seconds", EditCondition = "bEnableBreadcrumbs"))
+		Meta = (DisplayName = "Long Frames", ToolTip = "Add a breadcrumb when a frame takes longer than Long Frame Threshold, at most once every 10 seconds", EditCondition = "bEnableBreadcrumbs"))
 	bool bBreadcrumbsPerformance;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
-		Meta = (DisplayName = "Long Frame Threshold (ms)", ToolTip = "Frames longer than this add a Long Frames event", ClampMin = "50", ClampMax = "60000", UIMin = "50", UIMax = "60000", EditCondition = "bEnableBreadcrumbs && bBreadcrumbsPerformance"))
+		Meta = (DisplayName = "Long Frame Threshold (ms)", ToolTip = "Frames longer than this add a Long Frames breadcrumb", ClampMin = "50", ClampMax = "60000", UIMin = "50", UIMax = "60000", EditCondition = "bEnableBreadcrumbs && bBreadcrumbsPerformance"))
 	int32 BreadcrumbsLongFrameMs;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
-		Meta = (DisplayName = "Network Failures", ToolTip = "Add an event for network and travel failures", EditCondition = "bEnableBreadcrumbs"))
+		Meta = (DisplayName = "Network Failures", ToolTip = "Add a breadcrumb for network and travel failures", EditCondition = "bEnableBreadcrumbs"))
 	bool bBreadcrumbsNetwork;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
-		Meta = (DisplayName = "Ensures", ToolTip = "Add an event for every failed ensure", EditCondition = "bEnableBreadcrumbs"))
+		Meta = (DisplayName = "Ensures", ToolTip = "Add a breadcrumb for every failed ensure", EditCondition = "bEnableBreadcrumbs"))
 	bool bBreadcrumbsEnsures;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
-		Meta = (DisplayName = "Console Commands", ToolTip = "Add an event for each command entered in the in-game console. Commands can contain personal data, so this is off by default.", EditCondition = "bEnableBreadcrumbs"))
+		Meta = (DisplayName = "Console Commands", ToolTip = "Add a breadcrumb for each command entered in the in-game console. Commands can contain personal data, so this is off by default.", EditCondition = "bEnableBreadcrumbs"))
 	bool bBreadcrumbsConsoleCommands;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",
-		Meta = (DisplayName = "Log Lines", ToolTip = "Copy recent log messages at or above Minimum Log Level. Log messages can contain personal data; clear this to keep none. A message repeated back to back is kept once with a repeat count.", EditCondition = "bEnableBreadcrumbs"))
+		Meta = (DisplayName = "Log Lines", ToolTip = "Add log messages at or above Minimum Log Level as breadcrumbs in category log, with the log category in their data. Log messages can contain personal data; clear this to keep none. A message repeated back to back is kept once with a repeat count.", EditCondition = "bEnableBreadcrumbs"))
 	bool bBreadcrumbsLog;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Breadcrumbs (Experimental)",

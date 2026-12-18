@@ -14,6 +14,6 @@ namespace BugSplatBreadcrumbs
 {
 	bool ReadEnabledSetting();
 	void AddBreadcrumb(FStringView Message, FStringView Category, EBugSplatBreadcrumbLevel Level, const TMap<FString, FString>* Data);
-	void AddLogLine(FName Category, EBugSplatBreadcrumbLevel Level, const TCHAR* Message);
+	void AddLogMessage(FName Channel, EBugSplatBreadcrumbLevel Level, const TCHAR* Message);
 	void StopFile();
 }
