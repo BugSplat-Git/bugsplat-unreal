@@ -2,7 +2,7 @@
 
 #include "BugSplatSessionFiles.h"
 
-#if PLATFORM_IOS || WITH_DEV_AUTOMATION_TESTS
+#if PLATFORM_IOS || PLATFORM_ANDROID || WITH_DEV_AUTOMATION_TESTS
 
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
@@ -62,7 +62,7 @@ namespace BugSplatSessionFiles
 		return FString::Printf(TEXT("BugSplat session %s"), *SessionId.ToLower());
 	}
 
-	bool LoadLog(const FString& LogFilePath, const FString& SessionId, TArray<uint8>& OutBytes)
+	bool LoadLog(const FString& LogFilePath, const FString& SessionId, TArray<uint8>& OutBytes, int32 MaxBackups)
 	{
 		if (!IsSessionId(SessionId))
 		{
@@ -73,30 +73,92 @@ namespace BugSplatSessionFiles
 		const FString Pattern = FPaths::GetBaseFilename(LogFilePath, false) + BACKUP_LOG_FILENAME_POSTFIX + TEXT("*") + FPaths::GetExtension(LogFilePath, true);
 		TArray<FString> Backups;
 		IFileManager::Get().FindFiles(Backups, *Pattern, true, false);
-		if (Backups.Num() == 0)
-		{
-			return false;
-		}
 		Backups.Sort();
-
-		TArray<uint8> Bytes;
-		if (!FFileHelper::LoadFileToArray(Bytes, *FPaths::Combine(FPaths::GetPath(LogFilePath), Backups.Last()), FILEREAD_Silent))
-		{
-			return false;
-		}
 
 		// The engine writes the log as UTF-8, and the marker is ASCII.
 		const FTCHARToUTF8 Marker(*GetLogMarker(SessionId));
-		const int32 Last = Bytes.Num() - Marker.Length();
-		for (int32 Offset = 0; Offset <= Last; ++Offset)
+		for (int32 Index = Backups.Num() - 1; Index >= 0 && Backups.Num() - Index <= MaxBackups; --Index)
 		{
-			if (FMemory::Memcmp(Bytes.GetData() + Offset, Marker.Get(), Marker.Length()) == 0)
+			TArray<uint8> Bytes;
+			if (!FFileHelper::LoadFileToArray(Bytes, *FPaths::Combine(FPaths::GetPath(LogFilePath), Backups[Index]), FILEREAD_Silent))
 			{
-				OutBytes = MoveTemp(Bytes);
-				return true;
+				continue;
+			}
+
+			const int32 Last = Bytes.Num() - Marker.Length();
+			for (int32 Offset = 0; Offset <= Last; ++Offset)
+			{
+				if (FMemory::Memcmp(Bytes.GetData() + Offset, Marker.Get(), Marker.Length()) == 0)
+				{
+					OutBytes = MoveTemp(Bytes);
+					return true;
+				}
 			}
 		}
 		return false;
+	}
+
+	FString NewSessionId()
+	{
+		FGuid Id = FGuid::NewGuid();
+		Id.A = uint32(FDateTime::UtcNow().ToUnixTimestamp());
+		return Id.ToString(EGuidFormats::DigitsWithHyphens).ToLower();
+	}
+
+	FString GetLiveFolder(const FString& Root, const FString& SessionId)
+	{
+		return FPaths::Combine(GetFolder(Root, SessionId), TEXT("Live"));
+	}
+
+	void PrepareForReports(const FString& Root, const TArray<FString>& FileNames, const TArray<FString>& RemoveFileNames,
+		const FString& LogFilePath, const FString& LogName, int32 MaxRuns)
+	{
+		IFileManager& FileManager = IFileManager::Get();
+
+		TArray<FString> Runs;
+		FileManager.FindFiles(Runs, *FPaths::Combine(Root, TEXT("*")), false, true);
+		Runs.RemoveAll([](const FString& Run) { return !IsSessionId(Run); });
+		Runs.Sort([](const FString& A, const FString& B) { return A > B; });
+
+		for (int32 Index = 0; Index < Runs.Num(); ++Index)
+		{
+			const FString Folder = FPaths::Combine(Root, Runs[Index]);
+			if (Index >= MaxRuns)
+			{
+				FileManager.DeleteDirectory(*Folder, false, true);
+				continue;
+			}
+
+			for (const FString& FileName : RemoveFileNames)
+			{
+				FileManager.Delete(*FPaths::Combine(Folder, FileName), false, true, true);
+			}
+
+			// Removed last, so a launch that dies in here is finished by the next one, and each log is searched for once.
+			const FString Live = GetLiveFolder(Root, Runs[Index]);
+			if (!FileManager.DirectoryExists(*Live))
+			{
+				continue;
+			}
+
+			TArray<uint8> Log;
+			if (!LogFilePath.IsEmpty() && LoadLog(LogFilePath, Runs[Index], Log, MAX_int32))
+			{
+				FFileHelper::SaveArrayToFile(Log, *FPaths::Combine(Live, LogName));
+			}
+
+			TArray<FString> MoveFileNames = FileNames;
+			MoveFileNames.Add(LogName);
+			for (const FString& FileName : MoveFileNames)
+			{
+				const FString From = FPaths::Combine(Live, FileName);
+				if (FileManager.FileExists(*From))
+				{
+					FileManager.Move(*FPaths::Combine(Folder, FileName), *From, true, true, false, true);
+				}
+			}
+			FileManager.DeleteDirectory(*Live, false, true);
+		}
 	}
 }
 

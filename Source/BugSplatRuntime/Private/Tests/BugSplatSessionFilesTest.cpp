@@ -148,4 +148,196 @@ bool FBugSplatSessionFilesLogTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+/**
+ * Stands in for the Android SDK: a run registers paths at its start, and a later launch reads whatever is at the
+ * crashed run's paths, or at its own when it can't find the crashed run's.
+ */
+namespace BugSplatNextLaunchTest
+{
+	static const FString Breadcrumbs = FBugSplatBreadcrumbs::GetFileName();
+	static const FString Replay = FBugSplatReplayModule::GetReplayFileName();
+	static const FString LogName = TEXT("Game.log");
+
+	struct FGame
+	{
+		explicit FGame(const TCHAR* Name)
+			: Base(BugSplatSessionFilesTest::MakeRoot(Name))
+			, Root(FPaths::Combine(Base, TEXT("Sessions")))
+			, LogFilePath(FPaths::Combine(Base, TEXT("Logs"), LogName))
+		{
+		}
+
+		~FGame()
+		{
+			IFileManager::Get().DeleteDirectory(*Base, false, true);
+		}
+
+		/** The engine backs up the last run's log and starts a new one before any plugin starts. */
+		void RotateLog()
+		{
+			++Launches;
+			if (bLog)
+			{
+				const FString Backup = FPaths::Combine(Base, TEXT("Logs"), FString::Printf(TEXT("Game-backup-2026.12.18-09.00.%02d.log"), Launches));
+				if (IFileManager::Get().FileExists(*LogFilePath))
+				{
+					IFileManager::Get().Move(*Backup, *LogFilePath);
+				}
+				FFileHelper::SaveStringToFile(TEXT("LogInit: Display: Starting Game.\n"), *LogFilePath);
+			}
+		}
+
+		/** A launch that reaches the plugin. Returns the new run's id. */
+		FString Launch()
+		{
+			RotateLog();
+
+			TArray<FString> On;
+			TArray<FString> Off;
+			(bReplay ? On : Off).Add(Replay);
+			(bBreadcrumbs ? On : Off).Add(Breadcrumbs);
+			BugSplatSessionFiles::PrepareForReports(Root, On, Off, bLog ? LogFilePath : FString(), LogName, MaxRuns);
+
+			// Ids sort by the second they were made in, and these launches all happen in the same one.
+			FGuid Guid = FGuid::NewGuid();
+			Guid.A = uint32(Launches);
+			const FString Id = Guid.ToString(EGuidFormats::DigitsWithHyphens).ToLower();
+			const FString Live = BugSplatSessionFiles::GetLiveFolder(Root, Id);
+			if (bLog)
+			{
+				IFileManager::Get().MakeDirectory(*Live, true);
+				BugSplatSessionFilesTest::WriteLog(LogFilePath, *Id);
+			}
+			for (const FString& FileName : On)
+			{
+				FFileHelper::SaveStringToFile(FileName + TEXT(" of ") + Id, *FPaths::Combine(Live, FileName));
+			}
+			return Id;
+		}
+
+		/** What the SDK reads at a path the run registered. */
+		FString Read(const FString& Id, const FString& FileName) const
+		{
+			FString Text;
+			FFileHelper::LoadFileToString(Text, *FPaths::Combine(BugSplatSessionFiles::GetFolder(Root, Id), FileName), FFileHelper::EHashOptions::None, FILEREAD_Silent);
+			return Text;
+		}
+
+		bool HasOwn(const FString& Id, const FString& FileName) const
+		{
+			return Read(Id, FileName) == FileName + TEXT(" of ") + Id;
+		}
+
+		bool HasOwnLog(const FString& Id) const
+		{
+			return Read(Id, LogName).EndsWith(FString::Printf(TEXT("Last line of %s\n"), *Id));
+		}
+
+		bool HasNothing(const FString& Id) const
+		{
+			return Read(Id, Replay).IsEmpty() && Read(Id, Breadcrumbs).IsEmpty() && Read(Id, LogName).IsEmpty();
+		}
+
+		int32 NumRuns() const
+		{
+			TArray<FString> Folders;
+			IFileManager::Get().FindFiles(Folders, *FPaths::Combine(Root, TEXT("*")), false, true);
+			return Folders.Num();
+		}
+
+		const FString Base;
+		const FString Root;
+		const FString LogFilePath;
+		bool bReplay = true;
+		bool bBreadcrumbs = true;
+		bool bLog = true;
+		int32 MaxRuns = 5;
+		int32 Launches = 0;
+	};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBugSplatSessionFilesNextLaunchTest, "BugSplat.SessionFiles.NextLaunch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FBugSplatSessionFilesNextLaunchTest::RunTest(const FString& Parameters)
+{
+	using namespace BugSplatNextLaunchTest;
+
+	FGame Game(TEXT("NextLaunch"));
+	const FString First = Game.Launch();
+	TestTrue(TEXT("The run that is recording has nothing at its registered paths"), Game.HasNothing(First));
+
+	// Crashes twice in a row, with a launch in between that dies before the plugin starts.
+	const FString Second = Game.Launch();
+	Game.RotateLog();
+	const FString Third = Game.Launch();
+	for (const FString& Crashed : { First, Second })
+	{
+		TestTrue(TEXT("Replay is the crashed run's"), Game.HasOwn(Crashed, Replay));
+		TestTrue(TEXT("Breadcrumbs are the crashed run's"), Game.HasOwn(Crashed, Breadcrumbs));
+		TestTrue(TEXT("The log is the crashed run's"), Game.HasOwnLog(Crashed));
+	}
+	TestTrue(TEXT("The SDK's fallback to the current run's paths finds nothing"), Game.HasNothing(Third));
+
+	// Offline launches. The files stay until MaxRuns later runs have started.
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		Game.Launch();
+	}
+	TestTrue(TEXT("Files are kept while the report waits"), Game.HasOwn(First, Replay) && Game.HasOwnLog(First));
+	Game.Launch();
+	TestTrue(TEXT("A run past the limit is removed"), Game.HasNothing(First));
+	TestTrue(TEXT("The run after it is kept"), Game.HasOwn(Second, Replay) && Game.HasOwnLog(Second));
+	TestEqual(TEXT("Run folders, this run's included"), Game.NumRuns(), Game.MaxRuns + 1);
+
+	// Crashes reported at crash time need no earlier run.
+	Game.MaxRuns = 0;
+	Game.Launch();
+	TestEqual(TEXT("Run folders when none are kept"), Game.NumRuns(), 1);
+	BugSplatSessionFiles::RemoveOthers(Game.Root, FString());
+	TestFalse(TEXT("The sessions folder is kept with crash reporting off"), IFileManager::Get().DirectoryExists(*Game.Root));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBugSplatSessionFilesNextLaunchSettingsTest, "BugSplat.SessionFiles.NextLaunchSettings",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FBugSplatSessionFilesNextLaunchSettingsTest::RunTest(const FString& Parameters)
+{
+	using namespace BugSplatNextLaunchTest;
+
+	for (int32 Mask = 0; Mask < 8; ++Mask)
+	{
+		FGame Game(TEXT("NextLaunchSettings"));
+		Game.bReplay = (Mask & 1) != 0;
+		Game.bBreadcrumbs = (Mask & 2) != 0;
+		Game.bLog = (Mask & 4) != 0;
+		const FString Crashed = Game.Launch();
+		Game.Launch();
+		TestEqual(FString::Printf(TEXT("Replay, mask %d"), Mask), Game.HasOwn(Crashed, Replay), Game.bReplay);
+		TestEqual(FString::Printf(TEXT("Breadcrumbs, mask %d"), Mask), Game.HasOwn(Crashed, Breadcrumbs), Game.bBreadcrumbs);
+		TestEqual(FString::Printf(TEXT("Log, mask %d"), Mask), Game.HasOwnLog(Crashed), Game.bLog);
+		TestEqual(FString::Printf(TEXT("Nothing left behind, mask %d"), Mask), Game.HasNothing(Crashed), Mask == 0);
+	}
+
+	// Replay is turned off while one report waits with its files already moved, and another crash is new.
+	FGame Game(TEXT("NextLaunchTurnedOff"));
+	const FString Waiting = Game.Launch();
+	const FString Crashed = Game.Launch();
+	Game.bReplay = false;
+	Game.Launch();
+	for (const FString& Run : { Waiting, Crashed })
+	{
+		TestTrue(TEXT("Replay is removed once it is off"), Game.Read(Run, Replay).IsEmpty());
+		TestTrue(TEXT("Breadcrumbs are kept"), Game.HasOwn(Run, Breadcrumbs));
+		TestTrue(TEXT("The log is kept"), Game.HasOwnLog(Run));
+	}
+	TestFalse(TEXT("The replay that was never moved is kept"), IFileManager::Get().FileExists(*FPaths::Combine(BugSplatSessionFiles::GetLiveFolder(Game.Root, Crashed), Replay)));
+
+	const FString Id = BugSplatSessionFiles::NewSessionId();
+	TestFalse(TEXT("A new session id has a folder"), BugSplatSessionFiles::GetFolder(Game.Root, Id).IsEmpty());
+	TestEqual(TEXT("A new session id starts with the time"), Id.Left(6), FString::Printf(TEXT("%08x"), uint32(FDateTime::UtcNow().ToUnixTimestamp())).Left(6));
+	return true;
+}
+
 #endif
