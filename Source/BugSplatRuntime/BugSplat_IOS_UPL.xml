@@ -2,7 +2,6 @@
 <root>
     <init>
         <log text="BugSplat SDK iOS UPL initialization"/>
-        <copyDir src="$S(PluginDir)/../ThirdParty/IOS/BugSplat.framework" dst="$S(BuildDir)/Frameworks/BugSplat.framework" />
 
         <setBoolFromProperty result="bEnableCrashReporting" ini="Engine" section="/Script/BugSplatRuntime.BugSplatEditorSettings" property="bEnableCrashReportingIos" default="true" />
         <setBoolFromProperty result="bUploadSymbols" ini="Engine" section="/Script/BugSplatRuntime.BugSplatEditorSettings" property="bUploadDebugSymbols" default="true" />
@@ -15,13 +14,13 @@
         <if condition="bEnableCrashReporting">
             <true>
                 <setElement result="BugSplatDatabaseKey" xml="&lt;key&gt;BugSplatDatabase&lt;/key&gt;"/>
-                <addElement tag="dict" name="BugSplatDatabaseKey" />
+                <addElement tag="dict" once="true" name="BugSplatDatabaseKey" />
                 <setElement result="BugSplatDatabaseValue" xml="&lt;string&gt;$S(DatabaseName)&lt;/string&gt;"/>
-                <addElement tag="dict" name="BugSplatDatabaseValue" />
+                <addElement tag="dict" once="true" name="BugSplatDatabaseValue" />
                 <setElement result="CFBundleVersionKey" xml="&lt;key&gt;CFBundleVersion&lt;/key&gt;"/>
-                <addElement tag="dict" name="CFBundleVersionKey" />
+                <addElement tag="dict" once="true" name="CFBundleVersionKey" />
                 <setElement result="CFBundleVersionValue" xml="&lt;string&gt;$S(VersionNumber)-ios&lt;/string&gt;"/>
-                <addElement tag="dict" name="CFBundleVersionValue" />
+                <addElement tag="dict" once="true" name="CFBundleVersionValue" />
             </true>
         </if>
     </iosPListUpdates>

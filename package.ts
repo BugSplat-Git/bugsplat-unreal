@@ -4,11 +4,13 @@ const supportedVersions = ['5.0', '5.1', '5.2', '5.3', '5.4', '5.5', '5.6', '5.7
 
 const pluginJson = JSON.parse(await Deno.readTextFile('./BugSplat.uplugin'));
 
-// Remove downloaded symbol-upload-* files before packaging
+// Remove the downloaded BugSplat CLI (and any old symbol-upload-* files) before packaging
 const symUploaderDir = './Source/ThirdParty/SymUploader';
 for await (const entry of Deno.readDir(symUploaderDir)) {
-  if (entry.isFile && entry.name.startsWith('symbol-upload-')) {
-    await Deno.remove(`${symUploaderDir}/${entry.name}`);
+  const isDownloadedFile = entry.isFile && (entry.name.startsWith('symbol-upload-') || entry.name === 'bugsplat' || entry.name === 'bugsplat.exe');
+  const isDownloadFolder = entry.isDirectory && entry.name === 'download';
+  if (isDownloadedFile || isDownloadFolder) {
+    await Deno.remove(`${symUploaderDir}/${entry.name}`, { recursive: true });
     console.log(`Deleted ${entry.name}`);
   }
 }
