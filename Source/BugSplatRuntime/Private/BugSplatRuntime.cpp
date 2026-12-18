@@ -511,8 +511,9 @@ static TArray<FString> GetReplayAttachments(const void* Buffer, int64 Size)
 	TArray<FString> Attachments;
 	if (Buffer && Size > 0)
 	{
-		// The SDK uploads the previous run's attachments from a background thread after launch, so leave that file alone for a while.
-		const FString Path = FBugSplatReplayModule::Get().EnableReplayFile(5.0f);
+		// The bundled Android SDK copies this file when it handles a crash, so the file has to be this run's from the start.
+		// An SDK that sends reports at the next launch would need each run's files kept apart.
+		const FString Path = FBugSplatReplayModule::Get().EnableReplayFile();
 		if (!Path.IsEmpty())
 		{
 			Attachments.Add(Path);
@@ -526,7 +527,7 @@ static TArray<FString> GetBreadcrumbsAttachments()
 	TArray<FString> Attachments;
 	if (FBugSplatBreadcrumbs::IsEnabled())
 	{
-		const FString Path = FBugSplatBreadcrumbs::EnableFile(5.0f);
+		const FString Path = FBugSplatBreadcrumbs::EnableFile();
 		if (!Path.IsEmpty())
 		{
 			Attachments.Add(Path);
