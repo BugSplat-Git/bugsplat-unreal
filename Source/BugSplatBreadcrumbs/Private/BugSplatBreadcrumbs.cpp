@@ -85,9 +85,9 @@ namespace BugSplatBreadcrumbs
 
 		uint32 LastWritten(uint32 Lane) const
 		{
-			uint32 Written;
-			FMemory::Memcpy(&Written, Blob.load() + BSB1_HEADER_SIZE + BSB1_LANE_ENTRY_SIZE * Lane + 20, sizeof(uint32));
-			return Written;
+			// bsb1_add stores this counter atomically, and HasEntries reads it while other threads add entries.
+			const uint8* Written = Blob.load() + BSB1_HEADER_SIZE + BSB1_LANE_ENTRY_SIZE * Lane + 20;
+			return uint32(FPlatformAtomics::AtomicRead(reinterpret_cast<volatile const int32*>(Written)));
 		}
 	};
 
