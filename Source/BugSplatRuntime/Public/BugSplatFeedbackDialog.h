@@ -29,7 +29,7 @@ public:
 private:
 	virtual FReply OnMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
 
-	TSharedPtr<SEditableTextBox> SubjectField;
+	TSharedPtr<SEditableTextBox> GroupField;
 	TSharedPtr<SMultiLineEditableTextBox> DescriptionField;
 	TSharedPtr<SCheckBox> IncludeLogsCheckbox;
 	TSharedPtr<STextBlock> StatusText;

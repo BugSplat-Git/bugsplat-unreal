@@ -4,6 +4,7 @@
 #include "BugSplatEditorSettings.h"
 
 #include "Developer/Settings/Public/ISettingsModule.h"
+#include "UObject/CoreRedirects.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 #include "CoreMinimal.h"
@@ -269,6 +270,12 @@ TMap<FString, FString> FBugSplatRuntimeModule::GetCrashAttributes() const
 void FBugSplatRuntimeModule::StartupModule()
 {
 	// This code will execute after your module is loaded into memory; the exact timing is specified in the .uplugin file per-module
+
+	// Keeps existing Blueprint links and values on the Post Feedback node's renamed pin
+	TArray<FCoreRedirect> Redirects;
+	Redirects.Emplace(ECoreRedirectFlags::Type_Property, TEXT("BugSplatFeedback.PostFeedback.Title"), TEXT("Group"));
+	FCoreRedirects::AddRedirectList(Redirects, TEXT("BugSplatRuntime"));
+
 	BugSplatEditorSettings = NewObject<UBugSplatEditorSettings>(GetTransientPackage(), "BugSplatEditorSettings", RF_Standalone);
 	BugSplatEditorSettings->AddToRoot();
 
