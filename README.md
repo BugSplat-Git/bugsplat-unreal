@@ -133,6 +133,8 @@ To enable crash reporting, ensure the `Enable iOS Crash Reporting` and `Enable A
 
 #### iOS
 
+iOS crash reporting needs Unreal Engine 5.3 or newer, with the modern Xcode workflow that 5.3 turned on by default. For iOS games on Unreal Engine 5.2 or older, use [version 1.10.0](https://github.com/BugSplat-Git/bugsplat-unreal/releases/tag/v1.10.0) of the plugin.
+
 > [!NOTE]
 > The Unreal iOS project's build process includes a `Build Phase called Generate dSYM for archive, and strip`, which executes after the Unreal PostBuildSteps. However, this Build Phase must complete before the `dSYM` file (debug symbols) is generated. Due to this timing, BugSplat cannot upload the `dSYM` immediately during the initial build. Instead, BugSplat will upload the `dSYM` during the next incremental build in Xcode. Alternatively, you can follow the [example](https://github.com/BugSplat-Git/bugsplat-apple/blob/main/Symbol_Upload_Examples/Build-Phase-symbol-upload.sh) in our bugsplat-apple repo to configure a custom Build Phase for symbol uploads.
 
