@@ -26,12 +26,16 @@
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Misc/CoreDelegates.h"
+
+#if PLATFORM_IOS || PLATFORM_ANDROID
+#include "BugSplatSessionFiles.h"
+#endif
 
 #if PLATFORM_IOS
 #import <Foundation/Foundation.h>
 #import <BugSplat/BugSplat.h>
-#include "BugSplatSessionFiles.h"
 #include "HAL/PlatformOutputDevices.h"
 #endif
 
@@ -345,7 +349,10 @@ void FBugSplatRuntimeModule::StartupModule()
 
 #if PLATFORM_ANDROID
 	if (!BugSplatEditorSettings->bEnableCrashReportingAndroid)
+	{
+		BugSplatSessionFiles::RemoveOthers(BugSplatSessionFiles::GetRoot(), FString());
 		return;
+	}
 
 	SetupCrashReportingAndroid();
 #endif
@@ -607,33 +614,60 @@ void FBugSplatRuntimeModule::AddAttachmentsToCrashContext()
 }
 
 #if PLATFORM_ANDROID
-// Receives the in-memory replay buffer. The bundled SDK can only attach files for now, so the buffer is mirrored to one file.
-static TArray<FString> GetReplayAttachments(const void* Buffer, int64 Size)
+// Starts this run's files and returns the paths to register with the SDK.
+static TArray<FString> PrepareAndroidAttachments()
 {
-	TArray<FString> Attachments;
-	if (Buffer && Size > 0)
-	{
-		// The bundled Android SDK copies this file when it handles a crash, so the file has to be this run's from the start.
-		// An SDK that sends reports at the next launch would need each run's files kept apart.
-		const FString Path = FBugSplatReplayModule::Get().EnableReplayFile();
-		if (!Path.IsEmpty())
-		{
-			Attachments.Add(Path);
-		}
-	}
-	return Attachments;
-}
+	// From Android 12 on, the SDK reports a crash at the next launch and reads its attachments then.
+	const bool bSentAtNextLaunch = FAndroidMisc::GetAndroidBuildVersion() >= 31;
+	// The SDK doesn't say when a report has been sent, and retries a failed one at each launch.
+	const int32 MaxEarlierRuns = bSentAtNextLaunch ? 5 : 0;
 
-static TArray<FString> GetBreadcrumbsAttachments()
-{
+	const FString Root = BugSplatSessionFiles::GetRoot();
+	const FString SessionId = BugSplatSessionFiles::NewSessionId();
+	const FString Live = BugSplatSessionFiles::GetLiveFolder(Root, SessionId);
+	const FString ReplayName = FBugSplatReplayModule::GetReplayFileName();
+	const FString BreadcrumbsName = FBugSplatBreadcrumbs::GetFileName();
+	const FString LogName = FString(FApp::GetProjectName()) + TEXT(".log");
+#if NO_LOGGING
+	const FString LogFilePath;
+#else
+	// With this option the engine leaves the last run's log in place.
+	const FString LogFilePath = FParse::Param(FCommandLine::Get(), TEXT("NODEFAULTLOG")) ? FString() : FPlatformOutputDevices::GetAbsoluteLogFilename();
+#endif
+
+	FBugSplatReplayModule& ReplayModule = FBugSplatReplayModule::Get();
+	TArray<FString> On;
+	TArray<FString> Off;
+	(ReplayModule.IsEnabled() ? On : Off).Add(ReplayName);
+	(FBugSplatBreadcrumbs::IsEnabled() ? On : Off).Add(BreadcrumbsName);
+	BugSplatSessionFiles::PrepareForReports(Root, On, Off, LogFilePath, LogName, MaxEarlierRuns);
+
+	// Earlier plugin builds kept one file for every run here.
+	IFileManager& FileManager = IFileManager::Get();
+	const FString Saved = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("BugSplat"));
+	FileManager.Delete(*FPaths::Combine(Saved, TEXT("Replay"), ReplayName), false, true, true);
+	FileManager.Delete(*FPaths::Combine(Saved, TEXT("Breadcrumbs"), BreadcrumbsName), false, true, true);
+
 	TArray<FString> Attachments;
-	if (FBugSplatBreadcrumbs::IsEnabled())
+	const auto Register = [&](const FString& LivePath, const FString& Name)
 	{
-		const FString Path = FBugSplatBreadcrumbs::EnableFile();
-		if (!Path.IsEmpty())
-		{
-			Attachments.Add(Path);
-		}
+		const FString Path = bSentAtNextLaunch ? FPaths::Combine(BugSplatSessionFiles::GetFolder(Root, SessionId), Name) : LivePath;
+		Attachments.Add(FileManager.ConvertToAbsolutePathForExternalAppForRead(*Path));
+	};
+
+	if (!LogFilePath.IsEmpty() && (!bSentAtNextLaunch || FileManager.MakeDirectory(*Live, true)))
+	{
+		// A later launch attaches this run's log only if it finds this line in it.
+		UE_LOG(LogBugsplat, Log, TEXT("%s"), *BugSplatSessionFiles::GetLogMarker(SessionId));
+		Register(LogFilePath, LogName);
+	}
+	if (ReplayModule.IsEnabled() && ReplayModule.SetDirectory(Live) && !ReplayModule.EnableReplayFile().IsEmpty())
+	{
+		Register(FPaths::Combine(Live, ReplayName), ReplayName);
+	}
+	if (FBugSplatBreadcrumbs::IsEnabled() && FBugSplatBreadcrumbs::SetDirectory(Live) && !FBugSplatBreadcrumbs::EnableFile().IsEmpty())
+	{
+		Register(FPaths::Combine(Live, BreadcrumbsName), BreadcrumbsName);
 	}
 	return Attachments;
 }
@@ -736,14 +770,7 @@ void FBugSplatRuntimeModule::SetupCrashReportingAndroid()
 		Env->CallObjectMethod(AttributesMap, HashMapPut, *FJavaClassObject::GetJString(Attribute.Key), *FJavaClassObject::GetJString(Attribute.Value));
 	}
 
-	FString LogFile = FPaths::ConvertRelativePathToFull(FAndroidOutputDevices::GetAbsoluteLogFilename());
-
-	TArray<FString> Attachments;
-	Attachments.Add(LogFile);
-	FBugSplatReplayModule& ReplayModule = FBugSplatReplayModule::Get();
-	Attachments.Append(GetReplayAttachments(ReplayModule.GetReplayBuffer(), ReplayModule.GetReplayBufferSize()));
-	Attachments.Append(GetBreadcrumbsAttachments());
-
+	const TArray<FString> Attachments = PrepareAndroidAttachments();
 	jobjectArray AttachmentArray = Env->NewObjectArray(Attachments.Num(), Env->FindClass("java/lang/String"), nullptr);
 	for (int32 Index = 0; Index < Attachments.Num(); ++Index)
 	{

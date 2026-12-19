@@ -152,6 +152,10 @@ Note that sometimes iOS applications won't crash while the USB cable is connecte
 
 #### Android
 
+On Android 12 and later, a native crash is reported from the system's tombstone the next time the game is launched, so a crash isn't sent until the player opens the game again. The report carries the log, replay and breadcrumbs of the run that crashed. The plugin keeps these files for the last five runs, so a crash that still can't be sent after more launches than that arrives without them. Attachments past 20 MB in total are skipped. On Android 8–11, crashes are captured and sent at crash time.
+
+> Unreal writes its log to shared storage by default, where a game built for a current Android SDK can't write, so reports arrive without the log. To include it, turn on `Use ExternalFilesDir for UnrealGame files?` in the Android project settings. Shipping builds have no log unless you enable logging for them. Replay and breadcrumbs don't depend on this setting.
+
 > [!Note]
 > Code is aggressively optimized when building for Android. Oftentimes, Unreal's build process optimizes away code that generates simple errors used in testing. To test a null pointer dereference, you can add the `volatile` keyword to work around compiler optimizations.
 
@@ -385,7 +389,7 @@ UBugSplatReplay::Pause();
 UBugSplatReplay::Resume();
 ```
 
-Replay is attached on Windows (Unreal Engine 5.6 and newer), macOS and Linux (5.8 and newer), Android and iOS. On iOS the report is sent at the next launch, with the replay from the run that crashed. For the settings, ensure reports and custom crash handling, see the full [Replay and Breadcrumbs](https://docs.bugsplat.com/sdks/game-development/unreal-engine/replay-and-breadcrumbs) documentation.
+Replay is attached on Windows (Unreal Engine 5.6 and newer), macOS and Linux (5.8 and newer), Android and iOS. On iOS, and on Android 12 and later, the report is sent at the next launch, with the replay from the run that crashed. For the settings, ensure reports and custom crash handling, see the full [Replay and Breadcrumbs](https://docs.bugsplat.com/sdks/game-development/unreal-engine/replay-and-breadcrumbs) documentation.
 
 ### Breadcrumbs (experimental)
 
@@ -418,7 +422,7 @@ Run your application and submit a crash report.
 
 On Desktops, submit a crash report via the Unreal CrashReportClient dialog that appears at crash time. We have developed a handy guide on how you can customize the Unreal CrashReportClient dialog that is available [here](https://www.bugsplat.com/blog/game-dev/customizing-unreal-engine-crash-dialog/). 
 
-On iOS, after a crash occurs, restart the game and tap the `Send Report` option when prompted. On Android, crashes are submitted automatically at crash time.
+On iOS, after a crash occurs, restart the game and tap the `Send Report` option when prompted. On Android, crashes are submitted automatically: at crash time on Android 8–11, and the next time the game is launched on Android 12 and later.
 
 Once you've submitted a crash report, navigate to the [Crashes](https://app.bugsplat.com/v2/crashes) page. On the Crashes page, click the link in the ID column.
 
