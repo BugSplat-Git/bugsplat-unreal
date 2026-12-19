@@ -2,6 +2,10 @@
 
 $targetName = $args[0]
 $pluginPath = $args[1]
+$targetPlatform = $args[2]
+
+# A build started from PowerShell 7 passes on its module path, and Windows PowerShell then can't load Get-FileHash.
+$env:PSModulePath = Join-Path $PSHOME "Modules"
 
 # The BugSplat CLI (https://github.com/BugSplat-Git/bugsplat-cli) uploads symbols.
 # To update it, change the version and the SHA-256 of the release's Windows zip.
@@ -18,6 +22,14 @@ Write-Host "BugSplat [INFO]: Pre-build step invoked with parameters: $targetName
 
 if ($targetName -like '*Editor*') {
     Write-Host 'BugSplat [INFO]: Skipping pre-build step for Editor build...'
+    exit 0
+}
+
+# Android and iOS uploads are set up in their UPL files, not in this script.
+$uploadScriptPath = Join-Path $pluginPath "Source\Scripts\upload-symbols-win64.ps1"
+if ($targetPlatform -notin 'Android', 'IOS' -and
+    -not ((Test-Path $uploadScriptPath) -and (Select-String -Path $uploadScriptPath -Pattern 'symbols upload ' -SimpleMatch -Quiet))) {
+    Write-Host 'BugSplat [INFO]: Symbol uploads are off, skipping the BugSplat CLI download...'
     exit 0
 }
 
