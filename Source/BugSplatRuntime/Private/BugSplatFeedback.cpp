@@ -1,6 +1,7 @@
 // Copyright BugSplat. All Rights Reserved.
 
 #include "BugSplatFeedback.h"
+#include "BugSplatEnvironment.h"
 #include "BugSplatRuntime.h"
 #include "BugSplatEditorSettings.h"
 
@@ -87,6 +88,12 @@ void UBugSplatFeedback::PostFeedbackWithCallback(const FString& Group, const FSt
 	AddField(TEXT("appName"), AppName);
 	AddField(TEXT("appVersion"), AppVersion);
 	AddField(TEXT("group"), Group);
+
+	const FString Environment = FBugSplatEnvironment::Current();
+	if (!Environment.IsEmpty())
+	{
+		AddField(TEXT("environment"), Environment);
+	}
 
 	if (!Description.IsEmpty())
 	{

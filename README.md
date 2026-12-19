@@ -506,6 +506,7 @@ See [`BugSplatFeedback.h`](Source/BugSplatRuntime/Public/BugSplatFeedback.h) for
 | `group` | Yes | The category the feedback is filed under (the `Group` parameter) |
 | `description` | No | Additional details |
 | `attributes` | No | JSON string of crash context metadata (included automatically) |
+| `environment` | No | OS version and architecture, such as `macOS 27.2.1 (26B131) arm64` (included automatically) |
 | `user` | No | Username of the person submitting feedback |
 | `email` | No | Email of the person submitting feedback |
 | `appKey` | No | Application key |
